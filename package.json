@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "build:single": "vite build --config vite.single.config.ts"
   },
   "dependencies": {
     "@capacitor/android": "8.0.1",
@@ -40,6 +41,7 @@
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "^7.0.2",
-    "@types/express": "^4.17.21"
+    "@types/express": "^4.17.21",
+    "vite-plugin-singlefile": "^2.3.0"
   }
 }
