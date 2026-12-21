@@ -165,9 +165,13 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle, WorldMapCanvasProps>(
 
       const world = getBuiltWorldMap();
 
+      // Keep rendering efficient on entry-level Android devices without removing visuals.
+      const isTouchDevice = window.matchMedia('(pointer: coarse)').matches;
+      const targetFrameInterval = isTouchDevice ? 1000 / 30 : 1000 / 60;
+
       // Fit initial view cleanly to viewport
       const resize = () => {
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const dpr = Math.min(window.devicePixelRatio || 1, isTouchDevice ? 1.25 : 1.75);
         const w = canvas.clientWidth || window.innerWidth;
         const h = canvas.clientHeight || window.innerHeight;
         canvas.width = Math.max(1, Math.floor(w * dpr));
@@ -326,12 +330,19 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle, WorldMapCanvasProps>(
       const graticuleLat = [-60, -40, -20, 0, 20, 40, 60, 80];
       const graticuleLon = [-150, -120, -90, -60, -30, 0, 30, 60, 90, 120, 150];
 
-      // Main 60fps render loop
+      // Adaptive render loop: 30 FPS on touch devices, 60 FPS on desktop.
+      // All map layers and interactions remain enabled.
       let rafId = 0;
       let prevTime = performance.now();
+      let lastRenderTime = 0;
       let titlePhase = 0;
 
       const render = (now: number) => {
+        if (lastRenderTime > 0 && now - lastRenderTime < targetFrameInterval) {
+          rafId = requestAnimationFrame(render);
+          return;
+        }
+        lastRenderTime = now;
         const dt = Math.min((now - prevTime) / 1000, 0.05);
         prevTime = now;
 
