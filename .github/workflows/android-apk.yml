@@ -34,7 +34,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '22.21.1'
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -44,6 +44,8 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
 
       - name: Install Android SDK packages
         run: sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
@@ -173,4 +175,3 @@ jobs:
           path: output/*
           if-no-files-found: error
           retention-days: 30
-# Build trigger: create a fresh APK artifact on main updates.
