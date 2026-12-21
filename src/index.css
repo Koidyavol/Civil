@@ -181,3 +181,92 @@ input[type="range"].atlas-range::-moz-range-thumb {
   }
 }
 
+
+
+/* Portrait-first layout for Android phones: keep the map usable and controls reachable. */
+@media screen and (orientation: portrait) and (max-width: 600px) {
+  html, body, #root {
+    width: 100%;
+    height: 100%;
+    height: 100dvh;
+    overscroll-behavior: none;
+  }
+
+  /* Compact the three-part game header into stacked, scroll-safe rows. */
+  header.fixed.top-2\.5 {
+    top: max(6px, env(safe-area-inset-top));
+    left: 6px;
+    right: 6px;
+    gap: 5px;
+    align-items: stretch;
+  }
+
+  header.fixed.top-2\.5 > div {
+    max-width: 100%;
+  }
+
+  header.fixed.top-2\.5 > div:first-child {
+    width: 100%;
+    min-height: 38px;
+  }
+
+  header.fixed.top-2\.5 > div:nth-child(2) {
+    margin-left: auto;
+  }
+
+  header.fixed.top-2\.5 > div:nth-child(3) {
+    width: 100%;
+    justify-content: flex-start;
+    overflow-x: auto;
+  }
+
+  /* Keep the selected province panel above the bottom map controls. */
+  aside[aria-label^="Panel provinsi"] {
+    left: 6px;
+    right: 6px;
+    bottom: max(76px, calc(env(safe-area-inset-bottom) + 68px));
+    width: auto;
+    max-width: none;
+    max-height: min(44dvh, 360px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  /* Bottom controls remain compact and inside the phone safe area. */
+  .fixed.bottom-3.right-3 {
+    right: 6px;
+    bottom: max(6px, env(safe-area-inset-bottom));
+    gap: 4px;
+  }
+
+  .fixed.bottom-3.right-3 > div:last-child {
+    max-width: calc(100vw - 12px);
+    overflow-x: auto;
+  }
+
+  /* All dialogs fit the portrait viewport and scroll internally. */
+  .fixed.inset-0.z-40 {
+    padding: max(6px, env(safe-area-inset-top)) 6px max(6px, env(safe-area-inset-bottom));
+    align-items: center;
+  }
+
+  .fixed.inset-0.z-40 > div {
+    width: 100%;
+    max-width: 100%;
+    max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 12px);
+    min-height: 0;
+  }
+
+  .fixed.inset-0.z-40 > div > .overflow-y-auto {
+    min-height: 0;
+    max-height: calc(100dvh - 150px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .fixed.inset-0.z-20 .max-w-sm {
+    max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
