@@ -7,6 +7,7 @@ on:
     paths:
       - 'src/**'
       - 'public/**'
+      - 'civil.html'
       - '*.json'
       - '*.ts'
       - '*.tsx'
@@ -58,6 +59,13 @@ jobs:
 
       - name: Build web application
         run: npm run build
+
+      - name: Use uploaded standalone Civil HTML
+        run: |
+          test -s civil.html
+          cp civil.html dist/index.html
+          test -s dist/index.html
+          echo "APK akan memakai civil.html standalone dari repo."
 
       - name: Generate Android project
         run: |
