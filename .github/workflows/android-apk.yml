@@ -71,8 +71,8 @@ jobs:
           from pathlib import Path
           p = Path("android/app/build.gradle")
           s = p.read_text()
-          s, a = re.subn(r'versionCode\\s+\\d+', f'versionCode {os.environ["VERSION_CODE"]}', s, count=1)
-          s, b = re.subn(r'versionName\\s+"[^"]+"', f'versionName "1.0.{os.environ["VERSION_CODE"]}"', s, count=1)
+          s, a = re.subn(r'versionCode\s+\d+', f'versionCode {os.environ["VERSION_CODE"]}', s, count=1)
+          s, b = re.subn(r'versionName\s+"[^"]+"', f'versionName "1.0.{os.environ["VERSION_CODE"]}"', s, count=1)
           if a != 1 or b != 1:
               raise SystemExit("Tidak bisa mengatur versi Android dengan aman.")
           p.write_text(s)
@@ -121,8 +121,8 @@ jobs:
               }
           """
           if "signingConfigs {" not in s:
-              s = re.sub(r'\\n\\s*buildTypes\\s*\\{', '\\n' + signing + '\\n    buildTypes {', s, count=1)
-          s, n = re.subn(r'(buildTypes\\s*\\{\\s*release\\s*\\{)', r'\\1\\n            signingConfig signingConfigs.release', s, count=1)
+              s = re.sub(r'\n\s*buildTypes\s*\{', '\n' + signing + '\n    buildTypes {', s, count=1)
+          s, n = re.subn(r'(buildTypes\s*\{\s*release\s*\{)', r'\1\n            signingConfig signingConfigs.release', s, count=1)
           if n != 1:
               raise SystemExit("Konfigurasi release signing tidak ditemukan.")
           p.write_text(s)
