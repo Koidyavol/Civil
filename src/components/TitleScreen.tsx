@@ -1,13 +1,28 @@
 import React, { useMemo, useState } from 'react';
-import { Play, RotateCcw, Shuffle, Search, Volume2, VolumeX, Globe, X, ChevronRight } from 'lucide-react';
+import { Play, RotateCcw, Shuffle, Search, Volume2, VolumeX, Globe, X, ChevronRight, Bot } from 'lucide-react';
 import { getBuiltWorldMap } from '../game/mapBuilder';
-import { SCENARIO_META, ScenarioId } from '../game/types';
+import {
+  ASSISTANT_PERSONALITY_META,
+  AssistantPersonality,
+  IDEOLOGY_META,
+  IdeologyType,
+  SCENARIO_META,
+  ScenarioId,
+} from '../game/types';
+
+export interface AssistantDraft {
+  name: string;
+  personality: AssistantPersonality;
+  ideology: IdeologyType;
+}
 
 interface TitleScreenProps {
   scenario: ScenarioId;
   onScenarioChange: (s: ScenarioId) => void;
   selectedNationId: string;
   onSelectNation: (id: string) => void;
+  assistantConfig: AssistantDraft;
+  onAssistantConfigChange: (cfg: AssistantDraft) => void;
   hasSave: boolean;
   onStart: () => void;
   onContinue: () => void;
@@ -47,6 +62,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onScenarioChange,
   selectedNationId,
   onSelectNation,
+  assistantConfig,
+  onAssistantConfigChange,
   hasSave,
   onStart,
   onContinue,
@@ -54,6 +71,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onToggleMute,
 }) => {
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [continent, setContinent] = useState<string>('Semua');
 
@@ -191,7 +209,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         </div>
 
         {/* Compact Nation Picker Trigger (opens searchable modal/tab) */}
-        <div className="mb-4 flex items-stretch gap-1.5">
+        <div className="mb-2.5 flex items-stretch gap-1.5">
           <button
             type="button"
             onClick={() => setPickerOpen(true)}
@@ -223,6 +241,32 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             <Shuffle className="w-4 h-4" />
           </button>
         </div>
+
+        {/* Compact Assistant Setup Trigger */}
+        <button
+          type="button"
+          onClick={() => setAssistantOpen(true)}
+          className="w-full mb-4 flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg bg-[#101c28]/90 border border-white/15 hover:border-[#d4b06a]/60 text-left transition-colors cursor-pointer"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span
+              className="w-7 h-6 rounded flex items-center justify-center shrink-0"
+              style={{
+                backgroundColor: `${ASSISTANT_PERSONALITY_META[assistantConfig.personality].color}25`,
+                color: ASSISTANT_PERSONALITY_META[assistantConfig.personality].color,
+              }}
+            >
+              <Bot className="w-4 h-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="text-[10px] text-[#9eb0c0] leading-none mb-0.5">Asisten Negara</div>
+              <div className="text-xs font-semibold text-white truncate leading-tight">
+                {assistantConfig.name || 'Arya'} · {ASSISTANT_PERSONALITY_META[assistantConfig.personality].name} · {IDEOLOGY_META[assistantConfig.ideology].name}
+              </div>
+            </div>
+          </div>
+          <ChevronRight className="w-4 h-4 text-[#d4b06a] shrink-0" />
+        </button>
 
         {/* Primary Actions — Always cleanly visible above the fold */}
         <div className="flex items-center gap-2">
@@ -375,6 +419,113 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   })}
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Assistant Designer Overlay */}
+      {assistantOpen && (
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-[#060f17]/82 pointer-events-auto"
+          onClick={() => setAssistantOpen(false)}
+        >
+          <div
+            className="w-full max-w-xl max-h-[84vh] flex flex-col rounded-xl bg-[#101c28] border border-[#d4b06a]/45 text-[#eef2f5] shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-3.5 border-b border-white/10 flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Bot className="w-5 h-5 text-[#d4b06a] shrink-0" />
+                <div>
+                  <h2 className="text-base font-bold text-white">Rancang Asisten Negara</h2>
+                  <div className="text-xs text-[#9fb2c4]">Pilih nama, kepribadian, dan ideologi penasihat pribadimu</div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAssistantOpen(false)}
+                className="w-8 h-8 flex items-center justify-center rounded-md text-[#9fb2c4] hover:text-white hover:bg-white/10 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto atlas-scroll flex-1 space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-[#c7d4e0] mb-1.5">Nama Asisten</label>
+                <input
+                  type="text"
+                  maxLength={22}
+                  value={assistantConfig.name}
+                  onChange={(e) => onAssistantConfigChange({ ...assistantConfig, name: e.target.value })}
+                  placeholder="Contoh: Arya, Sinta, Bima, Kartika..."
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-[#09131c] border border-[#d4b06a]/35 text-sm text-white focus:border-[#d4b06a]"
+                />
+              </div>
+
+              <div>
+                <div className="text-xs font-semibold text-[#c7d4e0] mb-1.5">Kepribadian / Sifat</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {(Object.keys(ASSISTANT_PERSONALITY_META) as AssistantPersonality[]).map((k) => {
+                    const m = ASSISTANT_PERSONALITY_META[k];
+                    const active = assistantConfig.personality === k;
+                    return (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => onAssistantConfigChange({ ...assistantConfig, personality: k })}
+                        className={`p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#d4b06a]/15 border-[#d4b06a] text-white'
+                            : 'bg-[#0b151f] border-white/10 hover:border-white/25 text-[#d4dfe9]'
+                        }`}
+                      >
+                        <div className="text-xs font-bold flex items-center justify-between">
+                          <span style={{ color: m.color }}>{m.name}</span>
+                          <span className="text-[10px] text-[#9fb2c4]">{m.title}</span>
+                        </div>
+                        <div className="text-[11px] text-[#9fb2c4] mt-0.5 leading-snug">{m.desc}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <div className="text-xs font-semibold text-[#c7d4e0] mb-1.5">Ideologi / Haluan Asisten</div>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                  {(Object.keys(IDEOLOGY_META) as IdeologyType[]).map((ik) => {
+                    const active = assistantConfig.ideology === ik;
+                    return (
+                      <button
+                        key={ik}
+                        type="button"
+                        onClick={() => onAssistantConfigChange({ ...assistantConfig, ideology: ik })}
+                        className={`py-2 px-1.5 rounded text-xs font-medium border cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-[#d4b06a] text-[#0d1924] border-[#d4b06a] font-bold'
+                            : 'bg-[#0b151f] border-white/12 text-[#c7d4e0] hover:border-white/30'
+                        }`}
+                      >
+                        {IDEOLOGY_META[ik].name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="p-3 rounded-lg bg-[#09131c] border border-white/10 text-xs text-[#d6e0e9] italic">
+                “{ASSISTANT_PERSONALITY_META[assistantConfig.personality].sampleQuote}”
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setAssistantOpen(false)}
+                className="w-full py-2.5 rounded-lg bg-[#d4b06a] hover:bg-[#e1c07d] text-[#0d1924] text-sm font-semibold cursor-pointer"
+              >
+                Gunakan Asisten {assistantConfig.name.trim() || 'Arya'}
+              </button>
             </div>
           </div>
         </div>

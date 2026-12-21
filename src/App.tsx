@@ -17,9 +17,11 @@ import {
   Shield,
   Boxes,
   Users,
+  Bot,
+  Landmark,
 } from 'lucide-react';
 import { WorldMapCanvas, WorldMapHandle } from './components/WorldMapCanvas';
-import { TitleScreen } from './components/TitleScreen';
+import { AssistantDraft, TitleScreen } from './components/TitleScreen';
 import { ProvincePanel } from './components/ProvincePanel';
 import { ActiveModal, Modals } from './components/Modals';
 import {
@@ -33,6 +35,7 @@ import {
   endTurn,
   executeRangedStrike,
   foundOrRenameCity,
+  fundRebels,
   generalMobilization,
   getAvailableTroopsToMove,
   hasSavedGame,
@@ -50,6 +53,7 @@ import {
   stabilizeProvince,
 } from './game/engine';
 import {
+  AssistantProfile,
   BuildingType,
   CitizenPolicy,
   CommandMode,
@@ -65,6 +69,27 @@ import {
   UNIT_CATALOG,
   UnitType,
 } from './game/types';
+import {
+  AssistantCommand,
+  executeAssistantCommand,
+  getDefaultAssistant,
+} from './game/assistant';
+import {
+  appointOfficialToPosition,
+  dismissAndReplaceOfficial,
+  ensureNationGovernance,
+  grantProvinceAid,
+  orderProvinceProject,
+  promoteOfficial,
+  reprimandOfficial,
+  rewardOfficial,
+  setKingdomDefaultBudgetShare,
+  toggleAutoGovernance,
+  updateProvinceGovernance,
+} from './game/governance';
+import { recalculateNationStats } from './game/engine';
+import { ensureNationWelfare, setStapleSubsidy } from './game/welfare';
+import { GovernanceActions } from './components/GovernanceModal';
 import { sound } from './game/sound';
 
 const MAP_MODE_LABELS: Array<{ id: MapMode; label: string }> = [
@@ -79,8 +104,14 @@ export default function App() {
   const mapRef = useRef<WorldMapHandle | null>(null);
   const [scenario, setScenario] = useState<ScenarioId>('modern_2026');
   const [previewNationId, setPreviewNationId] = useState<string>('indonesia');
+  const [assistantDraft, setAssistantDraft] = useState<AssistantDraft>({
+    name: 'Arya',
+    personality: 'militaris',
+    ideology: 'republik',
+  });
   const [gameState, setGameState] = useState<GameState | null>(null);
   const [activeModal, setActiveModal] = useState<ActiveModal>('none');
+  const [govFocusProvinceId, setGovFocusProvinceId] = useState<string | null>(null);
   const [battleFx, setBattleFx] = useState<PendingBattleFx[]>([]);
   const [toast, setToast] = useState<string | null>(null);
   const [muted, setMuted] = useState(false);
@@ -113,6 +144,11 @@ export default function App() {
 
   const handleStartGame = useCallback(() => {
     const next = createNewGame(scenario, previewNationId);
+    next.assistant = getDefaultAssistant(
+      assistantDraft.name,
+      assistantDraft.personality,
+      assistantDraft.ideology
+    );
     sound.playVictory();
     setGameState(next);
     setActiveModal('none');
@@ -122,7 +158,7 @@ export default function App() {
       const cap = next.nations[next.playerNationId]?.capitalProvinceId;
       focusProvince(next, cap, 2.35);
     }, 60);
-  }, [scenario, previewNationId, focusProvince]);
+  }, [scenario, previewNationId, assistantDraft, focusProvince]);
 
   const handleContinueGame = useCallback(() => {
     const loaded = loadGame();
@@ -192,6 +228,19 @@ export default function App() {
       if (e.key === '/' || (e.key.toLowerCase() === 'f' && (e.ctrlKey || e.metaKey))) {
         e.preventDefault();
         setActiveModal('search');
+        return;
+      }
+
+      if (e.key.toLowerCase() === 'a' && !e.ctrlKey && !e.metaKey && gameState.phase === 'PLAYING') {
+        e.preventDefault();
+        setActiveModal((m) => (m === 'assistant' ? 'none' : 'assistant'));
+        return;
+      }
+
+      if (e.key.toLowerCase() === 'g' && !e.ctrlKey && !e.metaKey && gameState.phase === 'PLAYING') {
+        e.preventDefault();
+        setGovFocusProvinceId(null);
+        setActiveModal((m) => (m === 'government' ? 'none' : 'government'));
         return;
       }
 
@@ -415,6 +464,22 @@ export default function App() {
     });
   };
 
+  const handleFundRebels = (provinceId: string) => {
+    setGameState((prev) => {
+      if (!prev) return prev;
+      const next = cloneState(prev);
+      const res = fundRebels(next, next.playerNationId, provinceId);
+      if (!res.ok) {
+        showToast(res.reason || 'Gagal mendanai pemberontak.');
+        return prev;
+      }
+      if (res.erupted) sound.playWarHorn();
+      else sound.playCoin();
+      showToast(res.reason || 'Pemberontak didanai!');
+      return next;
+    });
+  };
+
   const handleMoveCapital = (provinceId: string) => {
     setGameState((prev) => {
       if (!prev) return prev;
@@ -505,6 +570,41 @@ export default function App() {
     });
   };
 
+  const handleAssistantCommand = (cmd: AssistantCommand) => {
+    setGameState((prev) => {
+      if (!prev) return prev;
+      const next = cloneState(prev);
+      const res = executeAssistantCommand(next, cmd);
+      if (res.fx.length > 0) pushFx(res.fx);
+      if (!res.ok) {
+        sound.playSelect();
+        showToast(res.summary);
+        return prev;
+      }
+      if (cmd.kind === 'attack_nation') sound.playWarHorn();
+      else if (cmd.kind === 'build_best') sound.playBuild();
+      else if (cmd.kind === 'recruit_army') sound.playRecruit();
+      else sound.playCoin();
+      showToast(res.summary);
+      return next;
+    });
+  };
+
+  const handleUpdateAssistant = (profile: Pick<AssistantProfile, 'name' | 'personality' | 'ideology'>) => {
+    setGameState((prev) => {
+      if (!prev) return prev;
+      const next = cloneState(prev);
+      const oldLog = next.assistant?.lastLog || [];
+      next.assistant = {
+        ...profile,
+        lastLog: oldLog,
+      };
+      sound.playSelect();
+      showToast(`Asisten diperbarui: ${profile.name}`);
+      return next;
+    });
+  };
+
   const handleResearch = (tech: TechType) => {
     setGameState((prev) => {
       if (!prev) return prev;
@@ -539,6 +639,163 @@ export default function App() {
     if (!gameState) return;
     setGameState((prev) => (prev ? { ...prev, selectedProvinceId: pid, commandMode: 'none' } : prev));
     focusProvince(gameState, pid, 2.8);
+  };
+
+  const openGovernance = (provinceId?: string) => {
+    setGovFocusProvinceId(provinceId || null);
+    setGameState((prev) => {
+      if (!prev) return prev;
+      const next = cloneState(prev);
+      ensureNationGovernance(next, next.playerNationId);
+      return next;
+    });
+    setActiveModal('government');
+  };
+
+  const governanceActions: GovernanceActions = {
+    onToggleAutoGov: (enabled) => {
+      setGameState((prev) => {
+        if (!prev) return prev;
+        const next = cloneState(prev);
+        toggleAutoGovernance(next, next.playerNationId, enabled);
+        sound.playSelect();
+        showToast(enabled ? 'Pemerintahan otomatis diaktifkan.' : 'Mode manual Raja diaktifkan.');
+        return next;
+      });
+    },
+    onSetDefaultBudgetShare: (share) => {
+      setGameState((prev) => {
+        if (!prev) return prev;
+        const next = cloneState(prev);
+        setKingdomDefaultBudgetShare(next, next.playerNationId, share);
+        sound.playSelect();
+        showToast(`Porsi anggaran daerah diperbarui menjadi ${Math.round(share * 100)}%.`);
+        return next;
+      });
+    },
+    onUpdateProvinceGov: (provinceId, patch) => {
+      setGameState((prev) => {
+        if (!prev) return prev;
+        const next = cloneState(prev);
+        const res = updateProvinceGovernance(next, provinceId, patch);
+        if (!res.ok) return prev;
+        sound.playSelect();
+        return next;
+      });
+    },
+    onGrantAid: (provinceId, amount, dismissOnly) => {
+      setGameState((prev) => {
+        if (!prev) return prev;
+        const next = cloneState(prev);
+        const res = grantProvinceAid(next, provinceId, amount, dismissOnly);
+        if (!res.ok) {
+          showToast(res.reason || 'Bantuan gagal diberikan.');
+          return prev;
+        }
+        recalculateNationStats(next);
+        sound.playCoin();
+        showToast(dismissOnly ? 'Permintaan bantuan ditolak.' : `Bantuan ${amount} Emas dikirim ke daerah.`);
+        return next;
+      });
+    },
+    onOrderProject: (provinceId, building) => {
+      setGameState((prev) => {
+        if (!prev) return prev;
+        const next = cloneState(prev);
+        const res = orderProvinceProject(next, provinceId, building);
+        if (!res.ok) {
+          showToast(res.reason || 'Perintah proyek gagal.');
+          return prev;
+        }
+        sound.playBuild();
+        showToast('Perintah pembangunan dikirim kepada Gubernur.');
+        return next;
+      });
+    },
+    onRewardOfficial: (officialId) => {
+      setGameState((prev) => {
+        if (!prev) return prev;
+        const next = cloneState(prev);
+        const res = rewardOfficial(next, next.playerNationId, officialId);
+        if (!res.ok) {
+          showToast(res.reason || 'Gagal memberi penghargaan.');
+          return prev;
+        }
+        recalculateNationStats(next);
+        sound.playCoin();
+        showToast('Penghargaan diberikan! Loyalitas & reputasi meningkat.');
+        return next;
+      });
+    },
+    onReprimandOfficial: (officialId) => {
+      setGameState((prev) => {
+        if (!prev) return prev;
+        const next = cloneState(prev);
+        const res = reprimandOfficial(next, next.playerNationId, officialId);
+        if (!res.ok) return prev;
+        sound.playSelect();
+        showToast('Pejabat ditegur keras. Risiko korupsi ditekan.');
+        return next;
+      });
+    },
+    onDismissOfficial: (officialId) => {
+      setGameState((prev) => {
+        if (!prev) return prev;
+        const next = cloneState(prev);
+        const res = dismissAndReplaceOfficial(next, next.playerNationId, officialId);
+        if (!res.ok) return prev;
+        recalculateNationStats(next);
+        sound.playTurn();
+        showToast('Pejabat diberhentikan & digantikan dengan pejabat baru.');
+        return next;
+      });
+    },
+    onPromoteOfficial: (officialId, targetPortfolio) => {
+      setGameState((prev) => {
+        if (!prev) return prev;
+        const next = cloneState(prev);
+        const res = promoteOfficial(next, next.playerNationId, officialId, targetPortfolio);
+        if (!res.ok) {
+          showToast(res.reason || 'Promosi gagal.');
+          return prev;
+        }
+        recalculateNationStats(next);
+        sound.playTech();
+        showToast('Promosi berhasil! Pejabat naik jabatan.');
+        return next;
+      });
+    },
+    onAppointOfficial: (role, targetId, officialOrCandidateId) => {
+      setGameState((prev) => {
+        if (!prev) return prev;
+        const next = cloneState(prev);
+        const res = appointOfficialToPosition(next, next.playerNationId, role, targetId, officialOrCandidateId);
+        if (!res.ok) {
+          showToast(res.reason || 'Pengangkatan gagal.');
+          return prev;
+        }
+        recalculateNationStats(next);
+        sound.playTech();
+        showToast('Pejabat baru resmi dilantik.');
+        return next;
+      });
+    },
+    onJumpToProvince: (pid) => {
+      setActiveModal('none');
+      handleJumpToProvince(pid);
+    },
+  };
+
+  const handleSetStapleSubsidy = (pct: number) => {
+    setGameState((prev) => {
+      if (!prev) return prev;
+      const next = cloneState(prev);
+      ensureNationWelfare(next, next.playerNationId);
+      setStapleSubsidy(next, next.playerNationId, pct);
+      sound.playCoin();
+      showToast(pct > 0 ? `Subsidi kebutuhan pokok ditetapkan ${pct}%.` : 'Subsidi kebutuhan pokok dicabut.');
+      return next;
+    });
   };
 
   const handleSave = () => {
@@ -580,6 +837,8 @@ export default function App() {
           onScenarioChange={setScenario}
           selectedNationId={previewNationId}
           onSelectNation={setPreviewNationId}
+          assistantConfig={assistantDraft}
+          onAssistantConfigChange={setAssistantDraft}
           hasSave={savedAvailable}
           onStart={handleStartGame}
           onContinue={handleContinueGame}
@@ -591,10 +850,10 @@ export default function App() {
       {/* ACTIVE GAME HUD (Low-occlusion perimeter strips keeping 85%+ of map clear) */}
       {gameState && player && gameState.phase !== 'TITLE' && (
         <>
-          {/* Top Perimeter Status & Action Strip */}
-          <header className="fixed top-2.5 left-3 right-3 z-20 flex items-center justify-between gap-2 pointer-events-none">
+          {/* Top Perimeter Status & Action Strip (Responsive: Turn button NEVER clipped!) */}
+          <header className="fixed top-2.5 left-2.5 right-2.5 z-20 flex flex-wrap xl:flex-nowrap items-center justify-between gap-1.5 pointer-events-none">
             {/* Left: Nation Emblem & Live Economy/Population/Tech */}
-            <div className="pointer-events-auto flex items-center gap-3 px-3.5 py-2 rounded-lg bg-[#0f1b26]/94 border border-[#d4b06a]/30 min-w-0">
+            <div className="pointer-events-auto order-1 flex items-center gap-2 sm:gap-3 px-2.5 sm:px-3.5 py-1.5 rounded-lg bg-[#0f1b26]/94 border border-[#d4b06a]/30 min-w-0 max-w-[60vw] sm:max-w-none">
               <button
                 type="button"
                 onClick={() => focusProvince(gameState, player.capitalProvinceId, 2.4)}
@@ -605,19 +864,19 @@ export default function App() {
                   className="w-5 h-3.5 rounded-xs border border-white/30 shrink-0"
                   style={{ backgroundColor: player.color }}
                 />
-                <span className="text-sm font-semibold text-white whitespace-nowrap hidden sm:inline">
+                <span className="text-xs sm:text-sm font-semibold text-white whitespace-nowrap hidden sm:inline max-w-[140px] truncate">
                   {player.name}
                 </span>
               </button>
 
               <span className="h-4 w-px bg-white/15 shrink-0" aria-hidden="true" />
 
-              <div className="flex items-center gap-3 text-xs font-mono-num whitespace-nowrap overflow-x-auto">
+              <div className="flex items-center gap-2 sm:gap-3 text-xs font-mono-num whitespace-nowrap overflow-x-auto no-scrollbar">
                 <div title="Kas Emas & Pendapatan Bersih">
                   <span className="text-[#f5d06c] font-semibold">
                     {player.treasury.toLocaleString('id-ID')}
                   </span>
-                  <span className={`ml-1 text-[11px] ${netIncome >= 0 ? 'text-[#74de9e]' : 'text-[#eb7565]'}`}>
+                  <span className={`ml-1 text-[10px] sm:text-[11px] ${netIncome >= 0 ? 'text-[#74de9e]' : 'text-[#eb7565]'}`}>
                     {netIncome >= 0 ? `+${netIncome}` : netIncome}
                   </span>
                 </div>
@@ -631,142 +890,169 @@ export default function App() {
                   <span className="text-[#9fb2c4] mr-1 font-sans">Prov</span>
                   <span className="text-white">{player.totalProvinces}</span>
                 </div>
-                <span className="hidden xl:inline text-white/20">·</span>
-                <div className="hidden xl:block" title="Poin Riset">
+                <span className="hidden 2xl:inline text-white/20">·</span>
+                <div className="hidden 2xl:block" title="Poin Riset">
                   <span className="text-[#9fb2c4] mr-1 font-sans">Riset</span>
                   <span className="text-[#8ac8ed]">{Math.floor(player.researchPoints)}</span>
                 </div>
               </div>
             </div>
 
-            {/* Right: Icon Quick Buttons + Turn Control */}
-            <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
-              <div className="flex items-center bg-[#0f1b26]/94 border border-[#d4b06a]/30 rounded-lg p-1 gap-0.5">
-                <button
-                  type="button"
-                  onClick={() => setActiveModal('military')}
-                  className="w-8 h-8 flex items-center justify-center rounded text-[#f5d98e] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-                  title="Markas Besar Militer"
-                  aria-label="Markas Besar Militer"
-                >
-                  <Shield className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveModal('resources')}
-                  className="relative w-8 h-8 flex items-center justify-center rounded text-[#d4dfe9] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-                  title="Pasar & Sumber Daya Strategis"
-                  aria-label="Pasar dan Sumber Daya"
-                >
-                  <Boxes className="w-4 h-4" />
-                  {player.shortages.length > 0 && (
-                    <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-red-500" aria-hidden="true" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveModal('citizens')}
-                  className="relative w-8 h-8 flex items-center justify-center rounded text-[#d4dfe9] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-                  title="Rakyat & Kesejahteraan Sosial"
-                  aria-label="Rakyat dan Kesejahteraan"
-                >
-                  <Users className="w-4 h-4" />
-                  {player.citizens && (player.citizens.approval < 45 || player.citizens.unrest >= 55) && (
-                    <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-500" aria-hidden="true" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveModal('tech')}
-                  className="w-8 h-8 flex items-center justify-center rounded text-[#d4dfe9] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-                  title="Teknologi & Pemerintahan"
-                  aria-label="Teknologi dan Pemerintahan"
-                >
-                  <FlaskConical className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveModal('diplomacy')}
-                  className="w-8 h-8 flex items-center justify-center rounded text-[#d4dfe9] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-                  title="Diplomasi Dunia"
-                  aria-label="Diplomasi Dunia"
-                >
-                  <Globe className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveModal('rankings')}
-                  className="w-8 h-8 flex items-center justify-center rounded text-[#d4dfe9] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-                  title="Peringkat Dunia"
-                  aria-label="Peringkat Dunia"
-                >
-                  <Trophy className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveModal('search')}
-                  className="w-8 h-8 flex items-center justify-center rounded text-[#d4dfe9] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-                  title="Cari Kota & Negara (/)"
-                  aria-label="Cari Kota dan Negara"
-                >
-                  <Search className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={handleToggleMute}
-                  className="w-8 h-8 hidden sm:flex items-center justify-center rounded text-[#d4dfe9] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-                  title={muted ? 'Aktifkan suara' : 'Bisukan suara'}
-                  aria-label={muted ? 'Aktifkan suara' : 'Bisukan suara'}
-                >
-                  {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveModal('menu')}
-                  className="w-8 h-8 flex items-center justify-center rounded text-[#d4dfe9] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-                  title="Menu & Simpan"
-                  aria-label="Menu dan Simpan"
-                >
-                  <Menu className="w-4 h-4" />
-                </button>
-              </div>
-
-              {/* Date + Auto + Next Turn */}
-              <div className="flex items-center bg-[#0f1b26]/94 border border-[#d4b06a]/38 rounded-lg p-1 gap-1">
-                <div className="px-2 hidden sm:block text-right leading-tight">
-                  <div className="text-[11px] font-semibold text-white whitespace-nowrap">
-                    {MONTH_NAMES_ID[gameState.month - 1]} {gameState.year}
-                  </div>
-                  <div className="text-[10px] font-mono-num text-[#9fb2c4]">G.{gameState.turn}</div>
+            {/* Turn Control: ALWAYS pinned cleanly at top-right on every viewport! */}
+            <div className="pointer-events-auto order-2 xl:order-3 flex items-center bg-[#0f1b26]/96 border border-[#d4b06a]/50 rounded-lg p-1 gap-1 shrink-0 shadow-lg">
+              <div className="px-1.5 sm:px-2 text-right leading-tight">
+                <div className="text-[10px] sm:text-[11px] font-semibold text-white whitespace-nowrap">
+                  {MONTH_NAMES_ID[gameState.month - 1]} {gameState.year}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setAutoPlay((v) => !v)}
-                  className={`w-8 h-8 flex items-center justify-center rounded transition-colors cursor-pointer ${
-                    autoPlay
-                      ? 'bg-[#2c5e4b] text-white'
-                      : 'text-[#b9c8d6] hover:bg-white/10 hover:text-white'
-                  }`}
-                  title={autoPlay ? 'Hentikan Auto-Giliran' : 'Auto-Simulasi Giliran'}
-                  aria-label="Toggle auto giliran"
-                >
-                  {autoPlay ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleEndTurn}
-                  className="flex items-center gap-1 px-3 h-8 rounded bg-[#d4b06a] hover:bg-[#e1c07d] text-[#0d1924] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  Giliran
-                  <ChevronRight className="w-3.5 h-3.5" />
-                </button>
+                <div className="text-[9px] sm:text-[10px] font-mono-num text-[#9fb2c4]">G.{gameState.turn}</div>
               </div>
+              <button
+                type="button"
+                onClick={() => setAutoPlay((v) => !v)}
+                className={`w-8 h-8 flex items-center justify-center rounded transition-colors cursor-pointer shrink-0 ${
+                  autoPlay
+                    ? 'bg-[#2c5e4b] text-white'
+                    : 'text-[#b9c8d6] hover:bg-white/10 hover:text-white'
+                }`}
+                title={autoPlay ? 'Hentikan Auto-Giliran' : 'Auto-Simulasi Giliran'}
+                aria-label="Toggle auto giliran"
+              >
+                {autoPlay ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+              </button>
+              <button
+                type="button"
+                onClick={handleEndTurn}
+                className="flex items-center gap-0.5 sm:gap-1 px-2.5 sm:px-3 h-8 rounded bg-[#d4b06a] hover:bg-[#e1c07d] text-[#0d1924] text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                Giliran
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {/* Icon Quick Buttons: wraps cleanly below on narrow screens, inline on xl+ */}
+            <div className="pointer-events-auto order-3 xl:order-2 flex items-center bg-[#0f1b26]/94 border border-[#d4b06a]/30 rounded-lg p-1 gap-0.5 max-w-full overflow-x-auto no-scrollbar xl:ml-auto">
+              <button
+                type="button"
+                onClick={() => setActiveModal('assistant')}
+                className="w-8 h-8 shrink-0 flex items-center justify-center rounded bg-[#d4b06a]/15 text-[#f5d06c] hover:bg-[#d4b06a]/30 hover:text-white transition-colors cursor-pointer"
+                title="Asisten Negara (A)"
+                aria-label="Asisten Negara"
+              >
+                <Bot className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => openGovernance()}
+                className="relative w-8 h-8 shrink-0 flex items-center justify-center rounded text-[#f5d06c] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                title="Istana & Pemerintahan Kerajaan (G)"
+                aria-label="Pemerintahan Kerajaan"
+              >
+                <Landmark className="w-4 h-4" />
+                {Object.values(gameState.provinces).some((p) => p.ownerId === player.id && p.gov?.pendingAidRequest) && (
+                  <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-400" aria-hidden="true" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveModal('military')}
+                className="w-8 h-8 shrink-0 flex items-center justify-center rounded text-[#f5d98e] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                title="Markas Besar Militer"
+                aria-label="Markas Besar Militer"
+              >
+                <Shield className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveModal('resources')}
+                className="relative w-8 h-8 shrink-0 flex items-center justify-center rounded text-[#d4dfe9] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                title="Pasar & Sumber Daya Strategis"
+                aria-label="Pasar dan Sumber Daya"
+              >
+                <Boxes className="w-4 h-4" />
+                {player.shortages.length > 0 && (
+                  <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-red-500" aria-hidden="true" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setGameState((prev) => {
+                    if (!prev) return prev;
+                    const next = cloneState(prev);
+                    ensureNationWelfare(next, next.playerNationId);
+                    return next;
+                  });
+                  setActiveModal('citizens');
+                }}
+                className="relative w-8 h-8 shrink-0 flex items-center justify-center rounded text-[#d4dfe9] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                title="Rakyat & Kesejahteraan Sosial"
+                aria-label="Rakyat dan Kesejahteraan"
+              >
+                <Users className="w-4 h-4" />
+                {player.citizens && (player.citizens.approval < 45 || player.citizens.unrest >= 55) && (
+                  <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-500" aria-hidden="true" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveModal('tech')}
+                className="w-8 h-8 shrink-0 flex items-center justify-center rounded text-[#d4dfe9] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                title="Teknologi & Pemerintahan"
+                aria-label="Teknologi dan Pemerintahan"
+              >
+                <FlaskConical className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveModal('diplomacy')}
+                className="w-8 h-8 shrink-0 flex items-center justify-center rounded text-[#d4dfe9] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                title="Diplomasi Dunia"
+                aria-label="Diplomasi Dunia"
+              >
+                <Globe className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveModal('rankings')}
+                className="w-8 h-8 shrink-0 flex items-center justify-center rounded text-[#d4dfe9] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                title="Peringkat Dunia"
+                aria-label="Peringkat Dunia"
+              >
+                <Trophy className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveModal('search')}
+                className="w-8 h-8 shrink-0 flex items-center justify-center rounded text-[#d4dfe9] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                title="Cari Kota & Negara (/)"
+                aria-label="Cari Kota dan Negara"
+              >
+                <Search className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleMute}
+                className="w-8 h-8 shrink-0 flex items-center justify-center rounded text-[#d4dfe9] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                title={muted ? 'Aktifkan suara' : 'Bisukan suara'}
+                aria-label={muted ? 'Aktifkan suara' : 'Bisukan suara'}
+              >
+                {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveModal('menu')}
+                className="w-8 h-8 shrink-0 flex items-center justify-center rounded text-[#d4dfe9] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                title="Menu & Simpan"
+                aria-label="Menu dan Simpan"
+              >
+                <Menu className="w-4 h-4" />
+              </button>
             </div>
           </header>
 
           {/* Subtle command-mode banner for move or ranged weapon strikes */}
           {gameState.commandMode !== 'none' && gameState.selectedProvinceId && (
-            <div className="fixed top-16 left-1/2 -translate-x-1/2 z-20 px-4 py-1.5 rounded-lg bg-[#d4b06a] text-[#0d1924] text-xs font-semibold shadow-lg flex items-center gap-2 pointer-events-auto whitespace-nowrap">
+            <div className="fixed top-24 xl:top-16 left-1/2 -translate-x-1/2 z-20 px-4 py-1.5 rounded-lg bg-[#d4b06a] text-[#0d1924] text-xs font-semibold shadow-lg flex items-center gap-2 pointer-events-auto whitespace-nowrap">
               <Crosshair className="w-3.5 h-3.5 shrink-0" />
               {gameState.commandMode === 'move'
                 ? `Serang/Pindah (${gameState.moveAmount} dari ${gameState.provinces[gameState.selectedProvinceId]?.name})`
@@ -878,9 +1164,11 @@ export default function App() {
               onInvest={handleInvest}
               onStabilize={handleStabilize}
               onCounterInsurgency={handleCounterInsurgency}
+              onFundRebels={handleFundRebels}
               onMoveCapital={handleMoveCapital}
               onDiplomacy={handleDiplomacy}
               onJumpToProvince={handleJumpToProvince}
+              onOpenGovernance={(pid) => openGovernance(pid)}
             />
           )}
 
@@ -895,7 +1183,12 @@ export default function App() {
             onBuyResource={handleBuyResource}
             onSellResource={handleSellResource}
             onSetCitizenPolicy={handleSetCitizenPolicy}
+            onSetStapleSubsidy={handleSetStapleSubsidy}
             onRunSocialProgram={handleRunSocialProgram}
+            onAssistantCommand={handleAssistantCommand}
+            onUpdateAssistant={handleUpdateAssistant}
+            governanceActions={governanceActions}
+            govFocusProvinceId={govFocusProvinceId}
             onJumpToProvince={handleJumpToProvince}
             onSave={handleSave}
             onLoad={handleContinueGame}

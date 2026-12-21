@@ -1,4 +1,6 @@
 import { getBuiltWorldMap } from './mapBuilder';
+import { ensureNationGovernance, getMinisterBonuses, runGovernanceTurn } from './governance';
+import { ensureNationWelfare, runWelfareTurn } from './welfare';
 import {
   ArmyComposition,
   BUILDING_CATALOG,
@@ -781,6 +783,14 @@ export function recalculateNationStats(state: GameState): void {
       mood,
     };
     n.totalUpkeep += welfareCost;
+
+    // Apply real Minister portfolio bonuses (Keuangan/Ekonomi/Penelitian/Pertahanan)
+    if (n.isPlayer && n.officials && n.ministers) {
+      const mb = getMinisterBonuses(n);
+      n.totalIncome *= mb.taxMod * (0.96 + mb.econMod * 0.04);
+      n.totalResearch *= mb.researchMod;
+      n.totalUpkeep *= mb.upkeepMult;
+    }
   }
 
   for (const n of Object.values(state.nations)) {
@@ -1032,6 +1042,8 @@ export function createNewGame(scenario: ScenarioId, chosenPlayerId: string): Gam
     },
   };
 
+  ensureNationGovernance(state, safePlayerId);
+  ensureNationWelfare(state, safePlayerId);
   recalculateNationStats(state);
   pushEvent(
     state,
@@ -1061,6 +1073,42 @@ export function cloneState(state: GameState): GameState {
             civilianUpkeep: { ...v.citizens.civilianUpkeep },
           }
         : undefined,
+      officials: v.officials
+        ? Object.fromEntries(
+            Object.entries(v.officials).map(([oid, o]) => [
+              oid,
+              {
+                ...o,
+                traits: [...o.traits],
+                friendIds: [...o.friendIds],
+                rivalIds: [...o.rivalIds],
+                history: [...o.history],
+              },
+            ])
+          )
+        : undefined,
+      ministers: v.ministers ? { ...v.ministers } : undefined,
+      candidatePool: v.candidatePool
+        ? v.candidatePool.map((o) => ({
+            ...o,
+            traits: [...o.traits],
+            friendIds: [...o.friendIds],
+            rivalIds: [...o.rivalIds],
+            history: [...o.history],
+          }))
+        : undefined,
+      governanceReports: v.governanceReports
+        ? v.governanceReports.map((r) => ({
+            ...r,
+            highlights: [...r.highlights],
+            warnings: [...r.warnings],
+          }))
+        : undefined,
+      marketGoods: v.marketGoods
+        ? (Object.fromEntries(
+            Object.entries(v.marketGoods).map(([gk, gv]) => [gk, { ...gv }])
+          ) as typeof v.marketGoods)
+        : undefined,
     };
   }
   const provinces: Record<string, Province> = {};
@@ -1069,6 +1117,26 @@ export function cloneState(state: GameState): GameState {
       ...v,
       army: { ...(v.army || createEmptyArmy()) },
       buildings: { ...v.buildings },
+      gov: v.gov
+        ? {
+            ...v.gov,
+            issues: [...v.gov.issues],
+            tradePartners: [...v.gov.tradePartners],
+            pendingAidRequest: v.gov.pendingAidRequest ? { ...v.gov.pendingAidRequest } : null,
+          }
+        : undefined,
+      welfare: v.welfare
+        ? {
+            ...v.welfare,
+            avgNeeds: { ...v.welfare.avgNeeds },
+            activeCrises: [...v.welfare.activeCrises],
+            crisisNotes: [...v.welfare.crisisNotes],
+            residents: v.welfare.residents.map((r) => ({
+              ...r,
+              needs: { ...r.needs },
+            })),
+          }
+        : undefined,
     };
   }
   const relations: Record<string, RelationEntry> = {};
@@ -1084,6 +1152,9 @@ export function cloneState(state: GameState): GameState {
     provinces,
     relations,
     globalPrices: { ...(state.globalPrices || createBaseMarketPrices()) },
+    assistant: state.assistant
+      ? { ...state.assistant, lastLog: [...(state.assistant.lastLog || [])] }
+      : undefined,
     events: [...state.events],
     stats: { ...state.stats },
   };
@@ -1389,6 +1460,7 @@ export function counterInsurgency(
   n.treasury -= cost;
   p.unrest = Math.max(0, Math.round((p.unrest || 0) - 38));
   p.insurgencyLevel = Math.max(0, Math.round((p.insurgencyLevel || 0) - 52));
+  p.fundedByNationId = null;
   p.stability = Math.min(100, p.stability + 12);
   if (p.army.infanteri > 15) {
     p.army.infanteri = Math.max(12, Math.round(p.army.infanteri * 0.96));
@@ -1401,12 +1473,113 @@ export function counterInsurgency(
   return { ok: true, reason: `Operasi Anti-Teror selesai di ${p.name}. Kerusuhan & sel militan turun drastis.` };
 }
 
+export const FUND_REBEL_COST = {
+  gold: 135,
+  diplo: 15,
+  steel: 4,
+};
+
+export function fundRebels(
+  state: GameState,
+  sponsorId: string,
+  provinceId: string
+): { ok: boolean; erupted?: boolean; exposed?: boolean; reason?: string } {
+  const sponsor = state.nations[sponsorId];
+  const p = state.provinces[provinceId];
+  if (!sponsor || !p || !sponsor.alive) return { ok: false, reason: 'Target tidak valid.' };
+  const target = state.nations[p.ownerId];
+  if (!target || !target.alive || target.id === sponsorId) {
+    return { ok: false, reason: 'Tidak bisa mendanai pemberontak di wilayah sendiri.' };
+  }
+  if (sponsor.treasury < FUND_REBEL_COST.gold) {
+    return { ok: false, reason: `Kas emas tidak cukup (butuh ${FUND_REBEL_COST.gold}).` };
+  }
+  if (sponsor.diplomacyPoints < FUND_REBEL_COST.diplo) {
+    return { ok: false, reason: `Poin diplomasi tidak cukup (butuh ${FUND_REBEL_COST.diplo}).` };
+  }
+  if ((sponsor.resources?.besi || 0) < FUND_REBEL_COST.steel) {
+    return { ok: false, reason: `Baja tidak cukup untuk selundupkan senjata (butuh ${FUND_REBEL_COST.steel}).` };
+  }
+
+  // Deduct covert operation resources
+  sponsor.treasury -= FUND_REBEL_COST.gold;
+  sponsor.diplomacyPoints -= FUND_REBEL_COST.diplo;
+  sponsor.resources.besi = Math.max(0, (sponsor.resources.besi || 0) - FUND_REBEL_COST.steel);
+
+  p.fundedByNationId = sponsorId;
+  p.unrest = Math.min(100, Math.round((p.unrest || 0) + 28));
+  p.insurgencyLevel = Math.min(100, Math.round((p.insurgencyLevel || 0) + 34));
+  p.stability = Math.max(15, Math.round(p.stability - 12));
+
+  // Chance of intelligence exposure (raises infamy & lowers relation with target)
+  const exposed = target.factionType !== 'teroris' && Math.random() < 0.28;
+  if (exposed) {
+    sponsor.infamy = Math.min(100, (sponsor.infamy || 0) + 6);
+    setRelation(state, sponsorId, target.id, (r) => ({
+      ...r,
+      score: Math.max(-100, r.score - 22),
+      trust: Math.max(0, (r.trust ?? 0) - 18),
+    }));
+  }
+
+  const canErupt =
+    !p.isCapital &&
+    target.totalProvinces >= 2 &&
+    (p.insurgencyLevel >= 78 || p.unrest >= 82);
+
+  if (canErupt) {
+    const born = spawnBreakawayNation(state, p, 'separatis', target, sponsorId);
+    if (born) {
+      return {
+        ok: true,
+        erupted: true,
+        exposed,
+        reason: `Pemberontakan meletus! ${born.name} merdeka dari ${target.name} & resmi BERSEKUTU denganmu!${exposed ? ' (Aksi terendus: +6 Infamy)' : ''}`,
+      };
+    }
+  }
+
+  if (sponsor.isPlayer) {
+    pushEvent(
+      state,
+      exposed
+        ? `Operasi klandestin di ${p.name} terendus ${target.name} (+6 Infamy)! Namun jaringan pemberontak tetap tumbuh (${Math.round(p.insurgencyLevel)}%).`
+        : `Agenmu menyalurkan dana & senjata ke pemberontak di ${p.name} (Militan ${Math.round(p.insurgencyLevel)}%, Rusuh ${Math.round(p.unrest)}%).`,
+      'info',
+      p.id
+    );
+  }
+  recalculateNationStats(state);
+  return {
+    ok: true,
+    erupted: false,
+    exposed,
+    reason: p.isCapital || target.totalProvinces < 2
+      ? `Sabotase & pemberontak di ${p.name} didanai! Stabilitas turun -12%${exposed ? ' · Terendus (+6 Infamy)' : ''}`
+      : `Pemberontak di ${p.name} didanai! Militan ${Math.round(p.insurgencyLevel)}/100 (meletus di ≥78)${exposed ? ' · Terendus (+6 Infamy)' : ''}`,
+  };
+}
+
 export function spawnBreakawayNation(
   state: GameState,
   province: Province,
   kind: 'separatis' | 'teroris',
-  parent: Nation
+  parent: Nation,
+  sponsorNationId?: string
 ): Nation | null {
+  const effectiveSponsorId =
+    kind === 'separatis' &&
+    sponsorNationId &&
+    sponsorNationId !== parent.id &&
+    state.nations[sponsorNationId]?.alive
+      ? sponsorNationId
+      : kind === 'separatis' &&
+          province.fundedByNationId &&
+          province.fundedByNationId !== parent.id &&
+          state.nations[province.fundedByNationId]?.alive
+        ? province.fundedByNationId
+        : undefined;
+  const sponsor = effectiveSponsorId ? state.nations[effectiveSponsorId] : undefined;
   const activeSeparatists = Object.values(state.nations).filter((x) => x.alive && x.factionType === 'separatis').length;
   const activeTerrorists = Object.values(state.nations).filter((x) => x.alive && x.factionType === 'teroris');
 
@@ -1516,6 +1689,7 @@ export function spawnBreakawayNation(
     policies: getDefaultCitizenPolicy(ideology),
     factionType: kind,
     parentNationId: parent.id,
+    sponsorNationId: sponsor?.id,
     foundedTurn: state.turn,
   };
 
@@ -1525,12 +1699,16 @@ export function spawnBreakawayNation(
   province.ownerId = id;
   province.coreOwnerId = kind === 'separatis' ? id : province.coreOwnerId;
   province.isCapital = true;
-  province.stability = kind === 'teroris' ? 54 : 74;
+  province.stability = kind === 'teroris' ? 54 : sponsor ? 80 : 74;
   province.unrest = kind === 'teroris' ? 38 : 14;
   province.insurgentKind = kind === 'teroris' ? 'teroris' : 'pemberontak';
   province.insurgencyLevel = kind === 'teroris' ? 100 : 0;
-  province.army.infanteri = Math.max(60, Math.round(province.army.infanteri * 0.65 + (kind === 'teroris' ? 75 : 65)));
-  if (kind === 'teroris' && Math.random() < 0.4) {
+  province.fundedByNationId = null;
+  const sponsorArms = sponsor ? 45 : 0;
+  province.army.infanteri = Math.max(60, Math.round(province.army.infanteri * 0.65 + (kind === 'teroris' ? 75 : 65) + sponsorArms));
+  if (sponsor) {
+    province.army.artileri = Math.max(province.army.artileri || 0, 1);
+  } else if (kind === 'teroris' && Math.random() < 0.4) {
     province.army.artileri = Math.max(province.army.artileri || 0, 1);
   }
   syncProvinceTroops(province);
@@ -1542,13 +1720,14 @@ export function spawnBreakawayNation(
       if (joined >= 2) break;
       const nb = state.provinces[nid];
       if (!nb || nb.ownerId !== parent.id || nb.isCapital) continue;
-      if ((nb.unrest || 0) >= 60 || nb.stability <= 48) {
+      if ((nb.unrest || 0) >= 60 || nb.stability <= 48 || nb.fundedByNationId === sponsor?.id && sponsor) {
         nb.ownerId = id;
         nb.coreOwnerId = id;
         nb.isCapital = false;
         nb.stability = 68;
         nb.unrest = 18;
         nb.insurgentKind = 'pemberontak';
+        nb.fundedByNationId = null;
         nb.army.infanteri = Math.max(40, Math.round(nb.army.infanteri * 0.55 + 45));
         syncProvinceTroops(nb);
         joined += 1;
@@ -1567,6 +1746,18 @@ export function spawnBreakawayNation(
     tradeActive: false,
   }));
 
+  // If backed by a foreign sponsor, immediately forge a FULL ALLIANCE + TRADE DEAL!
+  if (sponsor) {
+    setRelation(state, id, sponsor.id, () => ({
+      score: 92,
+      status: 'aliansi',
+      truceUntilTurn: 0,
+      pactSinceTurn: state.turn,
+      trust: 75,
+      tradeActive: true,
+    }));
+  }
+
   // Hostile relations for terrorists toward neighboring states
   if (kind === 'teroris') {
     for (const nid of province.neighbors) {
@@ -1582,6 +1773,13 @@ export function spawnBreakawayNation(
       state,
       `ANCAMAN TERORIS! ${newNation.name} merebut ${province.name} dari ${parent.name}!`,
       'war',
+      province.id
+    );
+  } else if (sponsor) {
+    pushEvent(
+      state,
+      `REVOLUSI SEKUTU! Pemberontak dukungan ${sponsor.name} di ${province.name} memisahkan diri dari ${parent.name}, mendirikan ${newNation.name}, & langsung BERSEKUTU!`,
+      'alliance',
       province.id
     );
   } else {
@@ -3650,6 +3848,12 @@ export function endTurn(state: GameState): { battleFx: PendingBattleFx[] } {
     runAiForNation(state, n, battleFx);
   }
 
+  // Run integrated living citizen welfare BEFORE governance so Mayors & Governors react to real crises!
+  if (state.nations[state.playerNationId]?.alive) {
+    runWelfareTurn(state, state.playerNationId);
+    runGovernanceTurn(state, state.playerNationId);
+  }
+
   recalculateNationStats(state);
 
   const player = state.nations[state.playerNationId];
@@ -3706,6 +3910,7 @@ export function saveGame(state: GameState): boolean {
       events: state.events.slice(0, 25),
       sandboxContinued: state.sandboxContinued,
       globalPrices: state.globalPrices,
+      assistant: state.assistant,
       stats: state.stats,
     };
     localStorage.setItem(SAVE_KEY, JSON.stringify(payload));
@@ -3768,6 +3973,7 @@ export function loadGame(): GameState | null {
       winnerId: null,
       victoryReason: null,
       globalPrices: data.globalPrices || createBaseMarketPrices(),
+      assistant: data.assistant,
       stats: {
         battlesWon: data.stats?.battlesWon || 0,
         battlesLost: data.stats?.battlesLost || 0,
@@ -3779,6 +3985,8 @@ export function loadGame(): GameState | null {
         shipsSunk: data.stats?.shipsSunk || 0,
       },
     };
+    ensureNationGovernance(state, state.playerNationId);
+    ensureNationWelfare(state, state.playerNationId);
     recalculateNationStats(state);
     return state;
   } catch {

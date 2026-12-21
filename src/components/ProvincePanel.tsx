@@ -15,6 +15,7 @@ import {
   Crosshair,
   Flame,
   Radar,
+  Landmark,
 } from 'lucide-react';
 import {
   BUILDING_CATALOG,
@@ -34,6 +35,7 @@ import {
   DIPLO_COOLDOWN,
   DiplomacyAction,
   evaluateDiplomacyProposal,
+  FUND_REBEL_COST,
   getAvailableTroopsToMove,
   getBuildingCost,
   getDefenseMultiplier,
@@ -59,9 +61,11 @@ interface ProvincePanelProps {
   onInvest: (provinceId: string) => void;
   onStabilize: (provinceId: string) => void;
   onCounterInsurgency: (provinceId: string) => void;
+  onFundRebels: (provinceId: string) => void;
   onMoveCapital: (provinceId: string) => void;
   onDiplomacy: (targetNationId: string, action: DiplomacyAction) => void;
   onJumpToProvince: (provinceId: string) => void;
+  onOpenGovernance?: (provinceId: string) => void;
 }
 
 type TabKey = 'militer' | 'bangun' | 'diplomasi';
@@ -79,9 +83,11 @@ export const ProvincePanel: React.FC<ProvincePanelProps> = ({
   onInvest,
   onStabilize,
   onCounterInsurgency,
+  onFundRebels,
   onMoveCapital,
   onDiplomacy,
   onJumpToProvince,
+  onOpenGovernance,
 }) => {
   const province = state.provinces[provinceId];
   const owner = province ? state.nations[province.ownerId] : undefined;
@@ -215,6 +221,42 @@ export const ProvincePanel: React.FC<ProvincePanelProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Compact Kingdom Governance Strip for owned provinces */}
+      {isOwned && (() => {
+        const gov = province.governorId ? owner.officials?.[province.governorId] : undefined;
+        const mayor = province.mayorId ? owner.officials?.[province.mayorId] : undefined;
+        const pg = province.gov;
+        return (
+          <div className="px-3 py-1.5 bg-[#0c1a27] border-b border-white/8 flex items-center justify-between gap-2 text-[10px] shrink-0">
+            <div className="min-w-0 truncate text-[#b9c8d6]">
+              <span className="text-[#d4b06a] font-semibold">Gub:</span>{' '}
+              <span className="text-white">{gov?.name || 'Menunggu'}</span>
+              {mayor && (
+                <>
+                  {' '}· <span className="text-sky-300 font-semibold">WK:</span>{' '}
+                  <span className="text-white">{mayor.name}</span>
+                </>
+              )}
+              {pg && (
+                <span className="text-[#9fb2c4] font-mono ml-1.5">
+                  · Kas {Math.round(pg.provincialTreasury + pg.cityTreasury)} · Puas {pg.satisfaction}%
+                </span>
+              )}
+            </div>
+            {onOpenGovernance && (
+              <button
+                type="button"
+                onClick={() => onOpenGovernance(province.id)}
+                className="px-1.5 py-0.5 rounded bg-[#d4b06a]/15 hover:bg-[#d4b06a]/28 border border-[#d4b06a]/45 text-[#f5d06c] font-semibold flex items-center gap-1 shrink-0 cursor-pointer"
+                title="Kelola pejabat, anggaran & laporan wilayah"
+              >
+                <Landmark className="w-2.5 h-2.5" /> Kelola
+              </button>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Local Unrest & Insurgency Warning (when elevated) */}
       {isOwned && ((province.unrest || 0) >= 25 || (province.insurgencyLevel || 0) >= 20) && (
@@ -1034,6 +1076,53 @@ export const ProvincePanel: React.FC<ProvincePanelProps> = ({
                       : 'Deklarasi Perang'}
                 </button>
               )}
+
+              {/* Covert Proxy War: Fund Rebels in Enemy Province */}
+              {(() => {
+                const canFund =
+                  player.treasury >= FUND_REBEL_COST.gold &&
+                  player.diplomacyPoints >= FUND_REBEL_COST.diplo &&
+                  (player.resources?.besi || 0) >= FUND_REBEL_COST.steel;
+                const insVal = Math.round(province.insurgencyLevel || 0);
+                const unrVal = Math.round(province.unrest || 0);
+                const fundedByMe = province.fundedByNationId === player.id;
+                return (
+                  <div className="p-2.5 rounded-lg bg-[#141f24] border border-emerald-500/30 space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-semibold text-[#6ee7b7]">
+                        Operasi Klandestin
+                      </span>
+                      {fundedByMe && (
+                        <span className="text-[10px] font-semibold text-[#f5d06c]">Didanai olehmu</span>
+                      )}
+                    </div>
+                    <div className="flex items-center justify-between text-[10px] font-mono-num text-[#b8c9d4]">
+                      <span>Rusuh: {unrVal}/100</span>
+                      <span>Sel Militan: {insVal}/100</span>
+                    </div>
+                    <div className="h-1.5 rounded bg-white/10 overflow-hidden">
+                      <div
+                        className="h-full bg-emerald-400 transition-all"
+                        style={{ width: `${Math.min(100, insVal)}%` }}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!canFund}
+                      onClick={() => onFundRebels(province.id)}
+                      className="w-full py-2 rounded text-[11px] font-semibold bg-[#1b5241] hover:bg-[#236b55] disabled:bg-white/8 disabled:text-[#7f92a3] text-white cursor-pointer disabled:cursor-not-allowed transition-colors"
+                      title={`Kirim dana & senjata ke pemberontak di ${province.name}. Saat meletus, negara baru langsung bersekutu denganmu!`}
+                    >
+                      Danai Pemberontak ({FUND_REBEL_COST.gold}e · {FUND_REBEL_COST.diplo}D · {FUND_REBEL_COST.steel} Baja)
+                    </button>
+                    <div className="text-[10px] text-[#9fb2c4] leading-snug">
+                      {province.isCapital || owner.totalProvinces < 2
+                        ? 'Di ibu kota: melemahkan stabilitas musuh (-12%).'
+                        : 'Meletus di Militan ≥78 → membentuk negara baru yang langsung bersekutu denganmu!'}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           );
         })()}

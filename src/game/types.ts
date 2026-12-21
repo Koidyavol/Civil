@@ -23,6 +23,61 @@ export type IdeologyType =
 
 export type FactionType = 'normal' | 'separatis' | 'teroris';
 
+export type AssistantPersonality =
+  | 'militaris'
+  | 'ekonom'
+  | 'diplomat'
+  | 'populis'
+  | 'klandestin';
+
+export interface AssistantProfile {
+  name: string;
+  personality: AssistantPersonality;
+  ideology: IdeologyType;
+  lastLog: string[];
+}
+
+export const ASSISTANT_PERSONALITY_META: Record<
+  AssistantPersonality,
+  { name: string; title: string; color: string; desc: string; sampleQuote: string }
+> = {
+  militaris: {
+    name: 'Militaris',
+    title: 'Panglima Perang',
+    color: '#ef4444',
+    desc: 'Agresif & tegas. Mengutamakan tentara, tank, artileri, dan perluasan wilayah.',
+    sampleQuote: 'Perbatasan tak boleh kosong! Perkuat divisi baja dan serang saat lawan lengah.',
+  },
+  ekonom: {
+    name: 'Ekonom',
+    title: 'Menteri Kemakmuran',
+    color: '#f5d06c',
+    desc: 'Fokus kas emas, pabrik, pelabuhan, dagang bilateral & surplus sumber daya.',
+    sampleQuote: 'Perang butuh uang. Bangun pabrik, buka dagang, dan jaga cadangan kas selalu hijau.',
+  },
+  diplomat: {
+    name: 'Diplomat',
+    title: 'Duta Besar Utama',
+    color: '#38bdf8',
+    desc: 'Mengutamakan aliansi, pakta damai, reputasi bersih, dan keseimbangan dunia.',
+    sampleQuote: 'Musuh yang dijadikan sekutu jauh lebih berharga daripada kota yang hancur terbakar.',
+  },
+  populis: {
+    name: 'Populis',
+    title: 'Wali Kesejahteraan',
+    color: '#4ade80',
+    desc: 'Membela kebutuhan rakyat, pajak rendah, lumbung pangan, klinik, dan anti-rusuh.',
+    sampleQuote: 'Rakyat yang kenyang dan sejahtera akan bekerja lebih keras serta setia membela negara.',
+  },
+  klandestin: {
+    name: 'Klandestin',
+    title: 'Dalang Intelijen',
+    color: '#a78bfa',
+    desc: 'Licik & taktis. Suka mendanai pemberontak sekutu, embargo, dan rudal strategis.',
+    sampleQuote: 'Mengapa korbankan tentara sendiri bila kita bisa membiayai pemberontakan di dalam negeri musuh?',
+  },
+};
+
 export type BuildingType =
   | 'kota'
   | 'pabrik'
@@ -414,6 +469,13 @@ export interface Province {
   unrest?: number;              // 0 - 100 local unrest / riot risk
   insurgentKind?: 'teroris' | 'pemberontak' | null;
   insurgencyLevel?: number;     // 0 - 100 militant/terrorist cell buildup
+  fundedByNationId?: string | null; // Foreign nation secretly funding rebels here
+  // Kingdom Governance (Province & optional City inside Province ONLY)
+  governorId?: string | null;
+  mayorId?: string | null;
+  gov?: ProvinceGovernance;
+  // Integrated Living Citizen Welfare (within existing Province & City structure only)
+  welfare?: ProvinceWelfare;
 }
 
 export interface Nation {
@@ -456,7 +518,18 @@ export interface Nation {
   // Dynamic Breakaway / Rebel / Terrorist Faction metadata
   factionType?: FactionType;
   parentNationId?: string;
+  sponsorNationId?: string;     // Foreign nation that funded this breakaway state (starts allied!)
   foundedTurn?: number;
+  // Kingdom Governance & Autonomous Officials
+  officials?: Record<string, Official>;
+  ministers?: Partial<Record<MinisterPortfolio, string>>;
+  candidatePool?: Official[];
+  governanceReports?: GovernanceReport[];
+  autoGovEnabled?: boolean;
+  defaultBudgetShare?: number; // 0.15 - 0.60 fraction of local tax retained by province/city
+  // Integrated Staple Market & Citizen Subsidies
+  marketGoods?: MarketGoodsState;
+  stapleSubsidy?: number; // 0 | 15 | 30 percent subsidy reducing food/water prices for citizens
 }
 
 export interface RelationEntry {
@@ -521,6 +594,7 @@ export interface GameState {
   winnerId: string | null;
   victoryReason: string | null;
   globalPrices?: ResourceStock; // Dynamic market prices driven by global wars & demand
+  assistant?: AssistantProfile; // Player's personal advisor / executive assistant
   stats: {
     battlesWon: number;
     battlesLost: number;
@@ -738,3 +812,428 @@ export const CITY_TIERS = [
   'Metropolis',
   'Megapolis',
 ];
+
+// === KINGDOM GOVERNANCE & AUTONOMOUS OFFICIALS ===
+
+export type OfficialRole = 'menteri' | 'gubernur' | 'wali_kota';
+
+export type MinisterPortfolio =
+  | 'keuangan'
+  | 'ekonomi'
+  | 'pertanian'
+  | 'perdagangan'
+  | 'kesehatan'
+  | 'pendidikan'
+  | 'pembangunan'
+  | 'penelitian'
+  | 'pertahanan';
+
+export type OfficialTrait =
+  | 'cerdas'
+  | 'rajin'
+  | 'berpengalaman'
+  | 'boros'
+  | 'korup'
+  | 'ambisius'
+  | 'loyal'
+  | 'tidak_kompeten';
+
+export type ProvincePriority =
+  | 'seimbang'
+  | 'ekonomi'
+  | 'pangan'
+  | 'infrastruktur'
+  | 'kesejahteraan'
+  | 'pertahanan';
+
+export interface Official {
+  id: string;
+  name: string;
+  age: number;
+  role: OfficialRole;
+  portfolio?: MinisterPortfolio;
+  assignedProvinceId?: string | null;
+  traits: OfficialTrait[];
+  leadership: number;      // 0 - 100
+  administration: number;  // 0 - 100
+  experience: number;      // 0 - 100
+  loyalty: number;         // 0 - 100
+  ambition: number;        // 0 - 100
+  reputation: number;      // 0 - 100
+  corruption: number;      // 0 - 100
+  achievements: number;    // Count of notable successes
+  yearsServed: number;     // Turns/months served in office
+  friendIds: string[];     // Political allies inside court
+  rivalIds: string[];      // Political rivals inside court
+  lastAction?: string;     // Last real action taken in simulation
+  history: string[];       // Short career log
+}
+
+export interface ProvinceAidRequest {
+  amount: number;
+  reason: string;
+  turn: number;
+}
+
+export interface ProvinceGovernance {
+  provincialTreasury: number;
+  cityTreasury: number;
+  budgetShare: number;         // 0.10 - 0.65 share of local tax retained by province/city
+  localIncome: number;         // Last turn local gross income
+  localExpense: number;        // Last turn local expenses (maintenance + gov + facilities + projects)
+  taxToCrown: number;          // Last turn tax remitted to kingdom treasury
+  govUpkeep: number;           // Operational government cost
+  corruptionLoss: number;      // Gold siphoned off by corrupt officials
+  debt: number;                // Unpaid local deficit
+  priority: ProvincePriority;
+  satisfaction: number;        // 0 - 100 citizen satisfaction with local government
+  prosperity: number;          // 0 - 100 local prosperity index
+  activeProject?: string;      // Current/last project description
+  issues: string[];            // Concrete active problems
+  pendingAidRequest?: ProvinceAidRequest | null;
+  tradePartners: string[];     // Other domestic province IDs trading with this city/province
+  lastAidSentTo?: string;      // Sister province assisted with resource transfer
+  directedProject?: BuildingType | null; // Explicit build order from the Raja
+}
+
+export interface GovernanceReport {
+  turn: number;
+  year: number;
+  month: number;
+  summary: string;
+  highlights: string[];
+  warnings: string[];
+  totalTaxToCrown: number;
+  totalRegionalTreasury: number;
+  totalCorruption: number;
+  avgSatisfaction: number;
+  projectsCompleted: number;
+}
+
+export const MINISTER_PORTFOLIO_ORDER: MinisterPortfolio[] = [
+  'keuangan',
+  'ekonomi',
+  'pertanian',
+  'perdagangan',
+  'kesehatan',
+  'pendidikan',
+  'pembangunan',
+  'penelitian',
+  'pertahanan',
+];
+
+export const MINISTER_PORTFOLIO_META: Record<
+  MinisterPortfolio,
+  { name: string; title: string; color: string; bonusDesc: string }
+> = {
+  keuangan: {
+    name: 'Keuangan',
+    title: 'Menteri Keuangan',
+    color: '#f5d06c',
+    bonusDesc: 'Efisiensi pajak kerajaan & menekan korupsi daerah.',
+  },
+  ekonomi: {
+    name: 'Ekonomi',
+    title: 'Menteri Ekonomi',
+    color: '#4ade80',
+    bonusDesc: 'Meningkatkan output industri, pasar & pertumbuhan ekonomi.',
+  },
+  pertanian: {
+    name: 'Pertanian',
+    title: 'Menteri Pertanian',
+    color: '#84cc16',
+    bonusDesc: 'Meningkatkan produksi beras, daging, sayuran & ketahanan pangan.',
+  },
+  perdagangan: {
+    name: 'Perdagangan',
+    title: 'Menteri Perdagangan',
+    color: '#38bdf8',
+    bonusDesc: 'Memperkuat distribusi barang, pasar domestik & menekan inflasi harga.',
+  },
+  kesehatan: {
+    name: 'Kesehatan',
+    title: 'Menteri Kesehatan',
+    color: '#2dd4bf',
+    bonusDesc: 'Meningkatkan akses klinik, kebersihan & daya tahan warga.',
+  },
+  pendidikan: {
+    name: 'Pendidikan',
+    title: 'Menteri Pendidikan',
+    color: '#818cf8',
+    bonusDesc: 'Memperkuat kualitas sekolah, literasi & pendapatan warga.',
+  },
+  pembangunan: {
+    name: 'Pembangunan',
+    title: 'Menteri Pembangunan',
+    color: '#fb923c',
+    bonusDesc: 'Diskon biaya proyek daerah, air bersih & infrastruktur.',
+  },
+  penelitian: {
+    name: 'Penelitian',
+    title: 'Menteri Penelitian',
+    color: '#a78bfa',
+    bonusDesc: 'Meningkatkan poin riset teknologi kerajaan setiap giliran.',
+  },
+  pertahanan: {
+    name: 'Pertahanan',
+    title: 'Menteri Pertahanan & Keamanan',
+    color: '#f87171',
+    bonusDesc: 'Memperkuat keamanan daerah, tekan kriminalitas & biaya pasukan.',
+  },
+};
+
+export const OFFICIAL_TRAIT_META: Record<
+  OfficialTrait,
+  { name: string; color: string; positive: boolean; desc: string }
+> = {
+  cerdas: {
+    name: 'Cerdas',
+    color: '#38bdf8',
+    positive: true,
+    desc: 'Anggaran efisien, proyek lebih murah & ekonomi tumbuh lebih cepat.',
+  },
+  rajin: {
+    name: 'Rajin',
+    color: '#4ade80',
+    positive: true,
+    desc: 'Lebih aktif membangun fasilitas, pasar & membantu rakyat.',
+  },
+  berpengalaman: {
+    name: 'Berpengalaman',
+    color: '#f5d06c',
+    positive: true,
+    desc: 'Keputusan lebih tepat & mampu menjaga stabilitas wilayah.',
+  },
+  loyal: {
+    name: 'Loyal',
+    color: '#2dd4bf',
+    positive: true,
+    desc: 'Setia kepada Raja, tahan godaan korupsi & mengutamakan kerajaan.',
+  },
+  boros: {
+    name: 'Boros',
+    color: '#fb923c',
+    positive: false,
+    desc: 'Sering menghabiskan kas daerah untuk biaya operasional berlebih.',
+  },
+  korup: {
+    name: 'Korup',
+    color: '#ef4444',
+    positive: false,
+    desc: 'Menyalahgunakan kas pajak dan menurunkan kepercayaan warga.',
+  },
+  ambisius: {
+    name: 'Ambisius',
+    color: '#a78bfa',
+    positive: false,
+    desc: 'Berbakat namun loyalitas turun jika lama tidak dipromosikan.',
+  },
+  tidak_kompeten: {
+    name: 'Tidak Kompeten',
+    color: '#94a3b8',
+    positive: false,
+    desc: 'Salah kelola anggaran yang memicu kemunduran & ketidakpuasan.',
+  },
+};
+
+export const PROVINCE_PRIORITY_META: Record<
+  ProvincePriority,
+  { name: string; desc: string }
+> = {
+  seimbang: { name: 'Seimbang', desc: 'Sesuaikan otomatis dengan kebutuhan wilayah.' },
+  ekonomi: { name: 'Ekonomi & Dagang', desc: 'Prioritaskan pabrik, pasar kota & investasi.' },
+  pangan: { name: 'Pangan & Rakyat', desc: 'Prioritaskan lumbung pertanian & pasokan makanan.' },
+  infrastruktur: { name: 'Infrastruktur', desc: 'Prioritaskan kota, jalan/pengembangan & pelabuhan.' },
+  kesejahteraan: { name: 'Kesejahteraan', desc: 'Prioritaskan stabilitas, layanan umum & sekolah.' },
+  pertahanan: { name: 'Pertahanan', desc: 'Prioritaskan benteng & ketertiban keamanan.' },
+};
+
+// === LIVING INDIVIDUAL CITIZEN NEEDS, PROFESSIONS & LOCAL MARKET ===
+
+export type LifeNeedKey =
+  | 'makanan'
+  | 'air_bersih'
+  | 'tempat_tinggal'
+  | 'pakaian'
+  | 'pekerjaan'
+  | 'pendapatan'
+  | 'kesehatan'
+  | 'keamanan'
+  | 'kebersihan'
+  | 'pendidikan'
+  | 'hiburan'
+  | 'hubungan_sosial'
+  | 'transportasi'
+  | 'spiritual';
+
+export type CitizenJob =
+  | 'petani'
+  | 'peternak'
+  | 'nelayan'
+  | 'pedagang'
+  | 'pekerja'
+  | 'guru'
+  | 'medis'
+  | 'pengangguran';
+
+export type EconomicTier = 'sejahtera' | 'cukup' | 'rentan' | 'miskin';
+
+export type MarketGoodKey =
+  | 'beras'
+  | 'daging'
+  | 'ikan'
+  | 'sayuran'
+  | 'buah'
+  | 'pakaian'
+  | 'air_bersih';
+
+export interface MarketGoodData {
+  stock: number;
+  production: number;
+  demand: number;
+  price: number;
+  basePrice: number;
+}
+
+export type MarketGoodsState = Record<MarketGoodKey, MarketGoodData>;
+
+export interface IndividualCitizen {
+  id: string;
+  name: string;
+  age: number;
+  job: CitizenJob;
+  income: number;          // Gold earned per turn
+  savings: number;         // Personal savings
+  familySize: number;
+  housingQuality: number;  // 0 - 100
+  health: number;          // 0 - 100
+  education: number;       // 0 - 100
+  foodReserve: number;     // 0 - 100
+  socialBond: number;      // 0 - 100
+  satisfaction: number;    // 0 - 100 (computed from ALL 14 needs!)
+  tier: EconomicTier;
+  routine: string;         // Daily routine / last activity
+  needs: Record<LifeNeedKey, number>; // All 14 individual needs (0 - 100)
+}
+
+export type CrisisCode =
+  | 'kekurangan_makanan'
+  | 'harga_tinggi'
+  | 'air_bersih'
+  | 'pengangguran'
+  | 'kemiskinan'
+  | 'perumahan'
+  | 'kesehatan'
+  | 'pendidikan'
+  | 'kriminalitas'
+  | 'kebersihan'
+  | 'ketimpangan';
+
+export interface ProvinceWelfare {
+  residents: IndividualCitizen[]; // Representative living citizens (6-10 per province/city)
+  avgNeeds: Record<LifeNeedKey, number>;
+  avgIncome: number;
+  avgSatisfaction: number;
+  povertyRate: number;            // 0 - 100 %
+  unemploymentRate: number;       // 0 - 100 %
+  foodAvailability: number;       // 0 - 100 %
+  waterAccess: number;            // 0 - 100 %
+  healthAccess: number;           // 0 - 100 %
+  educationAccess: number;        // 0 - 100 %
+  sanitation: number;             // 0 - 100 %
+  crimeRate: number;              // 0 - 100 %
+  priceIndex: number;             // 80 - 200 (100 = normal)
+  activeCrises: CrisisCode[];
+  crisisNotes: string[];
+  lastResponse?: string;          // Last real action taken by Mayor/Governor for welfare
+}
+
+export const LIFE_NEED_ORDER: LifeNeedKey[] = [
+  'makanan',
+  'air_bersih',
+  'tempat_tinggal',
+  'pakaian',
+  'pekerjaan',
+  'pendapatan',
+  'kesehatan',
+  'keamanan',
+  'kebersihan',
+  'pendidikan',
+  'hiburan',
+  'hubungan_sosial',
+  'transportasi',
+  'spiritual',
+];
+
+export const LIFE_NEED_META: Record<
+  LifeNeedKey,
+  { name: string; group: 'dasar' | 'sehat' | 'sosial'; color: string }
+> = {
+  makanan: { name: 'Makanan', group: 'dasar', color: '#4ade80' },
+  air_bersih: { name: 'Air Bersih', group: 'dasar', color: '#38bdf8' },
+  tempat_tinggal: { name: 'Tempat Tinggal', group: 'dasar', color: '#cbd5e1' },
+  pakaian: { name: 'Pakaian', group: 'dasar', color: '#f472b6' },
+  pekerjaan: { name: 'Pekerjaan', group: 'dasar', color: '#f59e0b' },
+  pendapatan: { name: 'Pendapatan', group: 'dasar', color: '#f5d06c' },
+  kesehatan: { name: 'Kesehatan', group: 'sehat', color: '#2dd4bf' },
+  keamanan: { name: 'Keamanan', group: 'sehat', color: '#f87171' },
+  kebersihan: { name: 'Kebersihan', group: 'sehat', color: '#22d3ee' },
+  pendidikan: { name: 'Pendidikan', group: 'sosial', color: '#818cf8' },
+  hiburan: { name: 'Hiburan', group: 'sosial', color: '#fb923c' },
+  hubungan_sosial: { name: 'Hubungan Sosial', group: 'sosial', color: '#e879f9' },
+  transportasi: { name: 'Transportasi', group: 'sosial', color: '#94a3b8' },
+  spiritual: { name: 'Spiritual', group: 'sosial', color: '#c084fc' },
+};
+
+export const MARKET_GOOD_ORDER: MarketGoodKey[] = [
+  'beras',
+  'daging',
+  'ikan',
+  'sayuran',
+  'buah',
+  'pakaian',
+  'air_bersih',
+];
+
+export const MARKET_GOOD_META: Record<
+  MarketGoodKey,
+  { name: string; basePrice: number; color: string; producer: string }
+> = {
+  beras: { name: 'Beras', basePrice: 10, color: '#f5d06c', producer: 'Petani' },
+  daging: { name: 'Daging', basePrice: 22, color: '#f87171', producer: 'Peternak' },
+  ikan: { name: 'Ikan', basePrice: 15, color: '#38bdf8', producer: 'Nelayan' },
+  sayuran: { name: 'Sayuran', basePrice: 8, color: '#4ade80', producer: 'Petani' },
+  buah: { name: 'Buah', basePrice: 11, color: '#fb923c', producer: 'Petani' },
+  pakaian: { name: 'Pakaian', basePrice: 18, color: '#f472b6', producer: 'Pekerja' },
+  air_bersih: { name: 'Air Bersih', basePrice: 5, color: '#22d3ee', producer: 'Infrastruktur' },
+};
+
+export const CITIZEN_JOB_META: Record<
+  CitizenJob,
+  { name: string; baseIncome: number; routine: string; color: string }
+> = {
+  petani: { name: 'Petani', baseIncome: 22, routine: 'Mengolah sawah & menjual hasil panen di pasar.', color: '#84cc16' },
+  peternak: { name: 'Peternak', baseIncome: 26, routine: 'Merawat ternak & memasok daging ke kota.', color: '#f87171' },
+  nelayan: { name: 'Nelayan', baseIncome: 24, routine: 'Melaut fajar & mendistribusikan ikan segar.', color: '#38bdf8' },
+  pedagang: { name: 'Pedagang', baseIncome: 34, routine: 'Berdagang kebutuhan pokok antarpasar & kota.', color: '#f5d06c' },
+  pekerja: { name: 'Pekerja', baseIncome: 28, routine: 'Bekerja di pabrik, tekstil & pembangunan jalan.', color: '#fb923c' },
+  guru: { name: 'Guru', baseIncome: 30, routine: 'Mengajar siswa di sekolah & akademi lokal.', color: '#818cf8' },
+  medis: { name: 'Tenaga Medis', baseIncome: 36, routine: 'Melayani pasien di klinik & menjaga sanitasi.', color: '#2dd4bf' },
+  pengangguran: { name: 'Mencari Kerja', baseIncome: 6, routine: 'Mencari lowongan kerja & berhemat di pasar.', color: '#94a3b8' },
+};
+
+export const CRISIS_META: Record<CrisisCode, { name: string; fix: string; color: string }> = {
+  kekurangan_makanan: { name: 'Kekurangan Makanan', fix: 'Bangun Lumbung/Pertanian & subsidi pangan', color: '#f87171' },
+  harga_tinggi: { name: 'Harga Pokok Tinggi', fix: 'Subsidi pokok & perkuat dagang domestik', color: '#fb923c' },
+  air_bersih: { name: 'Krisis Air Bersih', fix: 'Kembangkan Kota, Pelabuhan & infrastruktur', color: '#38bdf8' },
+  pengangguran: { name: 'Pengangguran Tinggi', fix: 'Bangun Pabrik, Kota & proyek ekonomi', color: '#fbbf24' },
+  kemiskinan: { name: 'Kemiskinan Warga', fix: 'Turunkan pajak, naikkan jaminan sosial', color: '#ef4444' },
+  perumahan: { name: 'Kekurangan Rumah', fix: 'Naikkan level Kota & pasokan baja', color: '#cbd5e1' },
+  kesehatan: { name: 'Akses Kesehatan Kurang', fix: 'Tingkatkan jaminan sosial & riset medis', color: '#2dd4bf' },
+  pendidikan: { name: 'Pendidikan Buruk', fix: 'Bangun Universitas & tingkatkan anggaran', color: '#818cf8' },
+  kriminalitas: { name: 'Kriminalitas Meningkat', fix: 'Bangun Benteng & jaga stabilitas', color: '#f43f5e' },
+  kebersihan: { name: 'Lingkungan Kotor', fix: 'Tingkatkan fasilitas umum & layanan kesehatan', color: '#22d3ee' },
+  ketimpangan: { name: 'Ketimpangan Ekonomi', fix: 'Kirim bantuan kas ke daerah tertinggal', color: '#a78bfa' },
+};
+
+

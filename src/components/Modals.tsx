@@ -13,8 +13,10 @@ import {
   Swords,
   Crown,
   Shield,
+  Landmark,
 } from 'lucide-react';
 import {
+  AssistantProfile,
   CitizenPolicy,
   GameState,
   IDEOLOGY_META,
@@ -27,11 +29,14 @@ import {
   ResourceType,
 } from '../game/types';
 import { DIPLO_COOLDOWN, DiplomacyAction, getRelation, getSortedRankings, getTechCost } from '../game/engine';
+import { AssistantCommand } from '../game/assistant';
 import { UNIT_ACCENT_COLOR, UnitIcon } from './UnitIcons';
 import { ResourceModal } from './ResourceModal';
 import { CitizensModal } from './CitizensModal';
+import { AssistantModal } from './AssistantModal';
+import { GovernanceActions, GovernanceModal } from './GovernanceModal';
 
-export type ActiveModal = 'none' | 'military' | 'resources' | 'citizens' | 'tech' | 'diplomacy' | 'rankings' | 'search' | 'menu';
+export type ActiveModal = 'none' | 'assistant' | 'government' | 'military' | 'resources' | 'citizens' | 'tech' | 'diplomacy' | 'rankings' | 'search' | 'menu';
 
 interface ModalsProps {
   state: GameState;
@@ -43,7 +48,12 @@ interface ModalsProps {
   onBuyResource: (resource: ResourceType, amount: number) => void;
   onSellResource: (resource: ResourceType, amount: number) => void;
   onSetCitizenPolicy: (patch: Partial<CitizenPolicy>) => void;
+  onSetStapleSubsidy?: (pct: number) => void;
   onRunSocialProgram: (program: SocialProgramType) => void;
+  onAssistantCommand: (cmd: AssistantCommand) => void;
+  onUpdateAssistant: (profile: Pick<AssistantProfile, 'name' | 'personality' | 'ideology'>) => void;
+  governanceActions: GovernanceActions;
+  govFocusProvinceId?: string | null;
   onJumpToProvince: (provinceId: string) => void;
   onSave: () => void;
   onLoad: () => void;
@@ -104,7 +114,12 @@ export const Modals: React.FC<ModalsProps> = ({
   onBuyResource,
   onSellResource,
   onSetCitizenPolicy,
+  onSetStapleSubsidy,
   onRunSocialProgram,
+  onAssistantCommand,
+  onUpdateAssistant,
+  governanceActions,
+  govFocusProvinceId,
   onJumpToProvince,
   onSave,
   onLoad,
@@ -195,6 +210,25 @@ export const Modals: React.FC<ModalsProps> = ({
 
   if (activeModal === 'none' || !player) return null;
 
+  // === KINGDOM GOVERNANCE MODAL ===
+  if (activeModal === 'government') {
+    return (
+      <ModalShell
+        title="Istana & Pemerintahan Kerajaan"
+        subtitle={`${player.name} · Raja memimpin Menteri, Gubernur Provinsi & Wali Kota`}
+        icon={<Landmark className="w-5 h-5" />}
+        onClose={onClose}
+        maxWidth="max-w-5xl"
+      >
+        <GovernanceModal
+          state={state}
+          initialProvinceId={govFocusProvinceId}
+          actions={governanceActions}
+        />
+      </ModalShell>
+    );
+  }
+
   // === RESOURCES & GLOBAL MARKET MODAL ===
   if (activeModal === 'resources') {
     return (
@@ -208,6 +242,18 @@ export const Modals: React.FC<ModalsProps> = ({
     );
   }
 
+  // === ASSISTANT COMMAND MODAL ===
+  if (activeModal === 'assistant') {
+    return (
+      <AssistantModal
+        state={state}
+        onClose={onClose}
+        onExecute={onAssistantCommand}
+        onUpdateAssistant={onUpdateAssistant}
+      />
+    );
+  }
+
   // === CITIZENS & WELFARE MODAL ===
   if (activeModal === 'citizens') {
     return (
@@ -215,6 +261,7 @@ export const Modals: React.FC<ModalsProps> = ({
         state={state}
         onClose={onClose}
         onSetPolicy={onSetCitizenPolicy}
+        onSetStapleSubsidy={onSetStapleSubsidy}
         onRunProgram={onRunSocialProgram}
         onJumpToProvince={onJumpToProvince}
       />

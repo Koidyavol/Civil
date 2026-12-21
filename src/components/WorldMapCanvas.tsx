@@ -771,6 +771,16 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle, WorldMapCanvasProps>(
             ctx.lineWidth = 1.3 * invZ;
             ctx.stroke();
           }
+          if (playerId && p.fundedByNationId === playerId && p.ownerId !== playerId) {
+            ctx.save();
+            ctx.setLineDash([3 * invZ, 2.5 * invZ]);
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, 11.2 * invZ, 0, Math.PI * 2);
+            ctx.strokeStyle = 'rgba(52, 211, 153, 0.9)';
+            ctx.lineWidth = 1.5 * invZ;
+            ctx.stroke();
+            ctx.restore();
+          }
 
           // City Name Label
           if ((showCityNames && (lvl >= 1 || p.id === hoveredPid)) || p.id === selectedPid || (p.isCapital && cam.zoom >= 1.18)) {

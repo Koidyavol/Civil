@@ -65,6 +65,14 @@
   background: rgba(212, 176, 106, 0.6);
 }
 
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 /* Range slider matching brass/maritime palette */
 input[type="range"].atlas-range {
   -webkit-appearance: none;
