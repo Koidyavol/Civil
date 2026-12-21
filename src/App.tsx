@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlaskConical,
   Globe,
@@ -818,6 +818,13 @@ export default function App() {
 
   const player = gameState ? gameState.nations[gameState.playerNationId] : null;
   const netIncome = player ? player.totalIncome - player.totalUpkeep : 0;
+  const hasPendingAidRequest = useMemo(() => {
+    if (!gameState || !player) return false;
+    for (const p of Object.values(gameState.provinces)) {
+      if (p.ownerId === player.id && p.gov?.pendingAidRequest) return true;
+    }
+    return false;
+  }, [gameState?.provinces, player?.id]);
 
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-[#0e1b27]">
@@ -948,7 +955,7 @@ export default function App() {
                 aria-label="Pemerintahan Kerajaan"
               >
                 <Landmark className="w-4 h-4" />
-                {Object.values(gameState.provinces).some((p) => p.ownerId === player.id && p.gov?.pendingAidRequest) && (
+                {hasPendingAidRequest && (
                   <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-400" aria-hidden="true" />
                 )}
               </button>

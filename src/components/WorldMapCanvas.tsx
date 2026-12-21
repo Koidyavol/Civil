@@ -26,13 +26,21 @@ interface Camera {
   targetZoom: number;
 }
 
+const _colorCache = new Map<string, string>();
 function adjustHexBrightness(hex: string, factor: number): string {
+  const fKey = Math.round(factor * 100);
+  const key = `${hex}_${fKey}`;
+  const cached = _colorCache.get(key);
+  if (cached) return cached;
   const clean = hex.replace('#', '');
   if (clean.length !== 6) return hex;
-  const r = Math.min(255, Math.max(0, Math.round(parseInt(clean.slice(0, 2), 16) * factor)));
-  const g = Math.min(255, Math.max(0, Math.round(parseInt(clean.slice(2, 4), 16) * factor)));
-  const b = Math.min(255, Math.max(0, Math.round(parseInt(clean.slice(4, 6), 16) * factor)));
-  return `rgb(${r},${g},${b})`;
+  const f = fKey / 100;
+  const r = Math.min(255, Math.max(0, Math.round(parseInt(clean.slice(0, 2), 16) * f)));
+  const g = Math.min(255, Math.max(0, Math.round(parseInt(clean.slice(2, 4), 16) * f)));
+  const b = Math.min(255, Math.max(0, Math.round(parseInt(clean.slice(4, 6), 16) * f)));
+  const res = `rgb(${r},${g},${b})`;
+  if (_colorCache.size < 2000) _colorCache.set(key, res);
+  return res;
 }
 
 function hashSeed(str: string): number {
@@ -165,18 +173,33 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle, WorldMapCanvasProps>(
 
       const world = getBuiltWorldMap();
 
-      // Keep rendering efficient on entry-level Android devices without removing visuals.
-      const isTouchDevice = window.matchMedia('(pointer: coarse)').matches;
-      const targetFrameInterval = isTouchDevice ? 1000 / 30 : 1000 / 60;
+      // Cache ocean gradient across frames (massive gain on low-end GPUs)
+      let cachedOceanGrad: CanvasGradient | null = null;
+      let cachedW = 0;
+      let cachedH = 0;
 
-      // Fit initial view cleanly to viewport
+      // Fit initial view cleanly to viewport (cap DPR at 1.35 for smooth Redmi A2 performance!)
       const resize = () => {
-        const dpr = Math.min(window.devicePixelRatio || 1, isTouchDevice ? 1.25 : 1.75);
+        const dpr = Math.min(window.devicePixelRatio || 1, 1.35);
         const w = canvas.clientWidth || window.innerWidth;
         const h = canvas.clientHeight || window.innerHeight;
         canvas.width = Math.max(1, Math.floor(w * dpr));
         canvas.height = Math.max(1, Math.floor(h * dpr));
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        cachedW = w;
+        cachedH = h;
+        const oceanGrad = ctx.createRadialGradient(
+          w * 0.5,
+          h * 0.46,
+          Math.min(w, h) * 0.1,
+          w * 0.5,
+          h * 0.5,
+          Math.max(w, h) * 0.75
+        );
+        oceanGrad.addColorStop(0, '#1d3b54');
+        oceanGrad.addColorStop(0.58, '#142c41');
+        oceanGrad.addColorStop(1, '#0b1a28');
+        cachedOceanGrad = oceanGrad;
         const cam = camRef.current;
         if (cam.zoom < 0.2) {
           cam.zoom = cam.targetZoom = Math.max(w / WORLD_WIDTH, h / WORLD_HEIGHT) * 0.95;
@@ -235,7 +258,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle, WorldMapCanvasProps>(
           lastX = e.clientX;
           lastY = e.clientY;
           canvas.style.cursor = 'grabbing';
-        } else {
+        } else if (e.pointerType !== 'touch') {
           const [wx, wy] = screenToWorld(sx, sy);
           const pid = world.hitTestProvince(wx, wy);
           if (pid !== hoveredPidRef.current) {
@@ -330,27 +353,39 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle, WorldMapCanvasProps>(
       const graticuleLat = [-60, -40, -20, 0, 20, 40, 60, 80];
       const graticuleLon = [-150, -120, -90, -60, -30, 0, 30, 60, 90, 120, 150];
 
-      // Adaptive render loop: 30 FPS on touch devices, 60 FPS on desktop.
-      // All map layers and interactions remain enabled.
+      // Adaptive render loop (full 60fps while moving/animating, ~22fps when idle to save Redmi A2 CPU/GPU/battery!)
       let rafId = 0;
       let prevTime = performance.now();
-      let lastRenderTime = 0;
+      let lastDrawTime = 0;
       let titlePhase = 0;
+      let cachedProvsRef: GameState['provinces'] | null = null;
+      let cachedProvList: ReturnType<typeof Object.values<GameState['provinces'][string]>> = [];
+      const jitterCache = new Map<string, number>();
 
       const render = (now: number) => {
-        if (lastRenderTime > 0 && now - lastRenderTime < targetFrameInterval) {
-          rafId = requestAnimationFrame(render);
-          return;
-        }
-        lastRenderTime = now;
-        const dt = Math.min((now - prevTime) / 1000, 0.05);
-        prevTime = now;
-
-        const w = canvas.clientWidth || window.innerWidth;
-        const h = canvas.clientHeight || window.innerHeight;
         const cam = camRef.current;
         const gs = stateRef.current;
         const isTitle = !gs || gs.phase === 'TITLE';
+        const isMoving =
+          dragging ||
+          keys.size > 0 ||
+          Math.abs(cam.targetCx - cam.cx) > 0.25 ||
+          Math.abs(cam.targetCy - cam.cy) > 0.25 ||
+          Math.abs(cam.targetZoom - cam.zoom) > 0.002;
+        const hasFx = fxRef.current.length > 0;
+
+        // Throttle idle frames on low-end devices while staying instant on interaction!
+        if (!isMoving && !hasFx && now - lastDrawTime < (isTitle ? 48 : 55)) {
+          rafId = requestAnimationFrame(render);
+          return;
+        }
+        lastDrawTime = now;
+
+        const dt = Math.min((now - prevTime) / 1000, 0.06);
+        prevTime = now;
+
+        const w = cachedW || canvas.clientWidth || window.innerWidth;
+        const h = cachedH || canvas.clientHeight || window.innerHeight;
 
         // Keyboard smooth panning
         if (!isTitle) {
@@ -373,19 +408,8 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle, WorldMapCanvasProps>(
         cam.zoom += (cam.targetZoom - cam.zoom) * ease;
         clampCamera(cam, w, h);
 
-        // 1. Deep Maritime Ocean Gradient
-        const oceanGrad = ctx.createRadialGradient(
-          w * 0.5,
-          h * 0.46,
-          Math.min(w, h) * 0.1,
-          w * 0.5,
-          h * 0.5,
-          Math.max(w, h) * 0.75
-        );
-        oceanGrad.addColorStop(0, '#1d3b54');
-        oceanGrad.addColorStop(0.58, '#142c41');
-        oceanGrad.addColorStop(1, '#0b1a28');
-        ctx.fillStyle = oceanGrad;
+        // 1. Cached Deep Maritime Ocean Gradient
+        ctx.fillStyle = cachedOceanGrad || '#142c41';
         ctx.fillRect(0, 0, w, h);
 
         // Enter world camera transform
@@ -469,7 +493,11 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle, WorldMapCanvasProps>(
           const p = provinces[pid];
           if (!p) return '#3b4f60';
           const owner = nations[p.ownerId];
-          const jitter = 0.92 + hashSeed(pid) * 0.17; // subtle cell contrast like Age of Civilization
+          let jitter = jitterCache.get(pid);
+          if (jitter === undefined) {
+            jitter = 0.92 + hashSeed(pid) * 0.17;
+            jitterCache.set(pid, jitter);
+          }
 
           if (mapMode === 'terrain') {
             return adjustHexBrightness(TERRAIN_META[p.terrain]?.color || '#698a5b', jitter);
@@ -546,6 +574,11 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle, WorldMapCanvasProps>(
             ctx.save();
             ctx.clip(c.path2d);
 
+            const drawCellBorders = cam.zoom >= 0.65;
+            if (drawCellBorders) {
+              ctx.strokeStyle = 'rgba(12, 20, 28, 0.36)';
+              ctx.lineWidth = cellBorderWidth;
+            }
             for (const pid of c.provinceIds) {
               const cellPath = c.provinceBounds[pid];
               if (!cellPath) continue;
@@ -577,10 +610,10 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle, WorldMapCanvasProps>(
                 ctx.fill(cellPath);
               }
 
-              // Crisp internal province ("kotak") border
-              ctx.strokeStyle = 'rgba(12, 20, 28, 0.36)';
-              ctx.lineWidth = cellBorderWidth;
-              ctx.stroke(cellPath);
+              // Crisp internal province ("kotak") border when zoomed close enough to read
+              if (drawCellBorders) {
+                ctx.stroke(cellPath);
+              }
             }
 
             ctx.restore();
@@ -706,7 +739,11 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle, WorldMapCanvasProps>(
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
 
-        for (const p of Object.values(provinces)) {
+        if (provinces !== cachedProvsRef) {
+          cachedProvsRef = provinces;
+          cachedProvList = Object.values(provinces);
+        }
+        for (const p of cachedProvList) {
           if (p.x < viewLeft || p.x > viewRight || p.y < viewTop || p.y > viewBottom) continue;
           const isImportant = p.isCapital || p.buildings.kota >= 3 || p.id === selectedPid || p.id === hoveredPid;
           if (!showAllCities && !isImportant) continue;
@@ -765,7 +802,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle, WorldMapCanvasProps>(
           const pOwner = nations[p.ownerId];
           if (pOwner?.factionType === 'teroris') {
             ctx.beginPath();
-            ctx.arc(p.x, p.y, (8.8 + Math.sin(performance.now() * 0.005) * 1.6) * invZ, 0, Math.PI * 2);
+            ctx.arc(p.x, p.y, (8.8 + Math.sin(now * 0.005) * 1.6) * invZ, 0, Math.PI * 2);
             ctx.strokeStyle = 'rgba(239, 68, 68, 0.92)';
             ctx.lineWidth = 1.8 * invZ;
             ctx.stroke();
