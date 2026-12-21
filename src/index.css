@@ -107,3 +107,77 @@ input[type="range"].atlas-range::-moz-range-thumb {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Landscape layout tuning for short Android viewports.
+   Existing desktop/portrait layouts are intentionally left unchanged. */
+@media screen and (orientation: landscape) and (max-height: 560px) and (min-width: 560px) {
+  /* Keep every modal inside the visible landscape viewport. */
+  .fixed.inset-0.z-40 {
+    padding: 6px;
+    align-items: center;
+  }
+
+  .fixed.inset-0.z-40 > div {
+    max-height: calc(100dvh - 12px);
+    max-width: min(96vw, 1100px);
+  }
+
+  /* Reduce oversized modal gutters while preserving scrollable content. */
+  .fixed.inset-0.z-40 > div > .overflow-y-auto {
+    padding: 10px;
+    min-height: 0;
+    overscroll-behavior: contain;
+  }
+
+  /* Keep province actions accessible without covering most of the map. */
+  aside[aria-label^="Panel provinsi"] {
+    left: 8px;
+    bottom: 8px;
+    width: min(46vw, 440px);
+    max-height: calc(100dvh - 68px);
+  }
+
+  /* Compact title-screen spacing so start/continue controls fit horizontally. */
+  .fixed.inset-0.z-20 {
+    padding: 8px 14px;
+  }
+
+  .fixed.inset-0.z-20 .max-w-sm {
+    max-height: calc(100dvh - 54px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+  }
+
+  .fixed.inset-0.z-20 .max-w-sm::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* Extra-short landscape screens (including compact Android phones). */
+@media screen and (orientation: landscape) and (max-height: 420px) and (min-width: 560px) {
+  .fixed.inset-0.z-40 > div {
+    border-radius: 9px;
+  }
+
+  .fixed.inset-0.z-40 > div > div:first-child {
+    padding: 7px 12px;
+  }
+
+  .fixed.inset-0.z-40 > div > .overflow-y-auto {
+    padding: 8px;
+  }
+
+  aside[aria-label^="Panel provinsi"] {
+    max-height: calc(100dvh - 58px);
+  }
+
+  .fixed.inset-0.z-20 {
+    padding: 5px 10px;
+  }
+
+  .fixed.inset-0.z-20 .max-w-sm {
+    max-height: calc(100dvh - 42px);
+  }
+}
+
