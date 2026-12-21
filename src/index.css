@@ -1,0 +1,101 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Cinzel", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --color-brass: #d4b06a;
+  --color-brass-dim: #9d7f44;
+  --color-ocean-deep: #0e1e2e;
+  --color-ocean-mid: #163046;
+  --color-slate-panel: #111d29;
+  --color-slate-surface: #182838;
+  --color-ivory: #eef2f5;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: var(--font-sans);
+    background-color: #0e1b27;
+    color: #eef2f5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible {
+    outline: 2px solid #d4b06a;
+    outline-offset: 2px;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom slim scrollbar for dense strategy drawers */
+.atlas-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.atlas-scroll::-webkit-scrollbar-track {
+  background: rgba(14, 27, 39, 0.5);
+}
+.atlas-scroll::-webkit-scrollbar-thumb {
+  background: rgba(212, 176, 106, 0.35);
+  border-radius: 3px;
+}
+.atlas-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(212, 176, 106, 0.6);
+}
+
+/* Range slider matching brass/maritime palette */
+input[type="range"].atlas-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.14);
+  cursor: pointer;
+}
+input[type="range"].atlas-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: #d4b06a;
+  border: 2px solid #0e1b27;
+  cursor: pointer;
+}
+input[type="range"].atlas-range::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: #d4b06a;
+  border: 2px solid #0e1b27;
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

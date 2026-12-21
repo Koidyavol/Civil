@@ -1,0 +1,6 @@
+{
+  "name": "Atlas Kekuasaan",
+  "description": "Game grand strategy peta dunia asli ala Age of Civilization dengan negara, provinsi, pembangunan kota, diplomasi, riset teknologi, dan perang global.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
