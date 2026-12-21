@@ -4,7 +4,6 @@ const config: CapacitorConfig = {
   appId: 'com.koidyavol.civil',
   appName: 'Civil',
   webDir: 'dist',
-  bundledWebRuntime: false,
   android: {
     allowMixedContent: false,
   },
