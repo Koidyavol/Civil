@@ -1,0 +1,74 @@
+name: Build Civil Single HTML
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'package.json'
+      - 'vite.single.config.ts'
+      - 'index.html'
+      - '.github/workflows/civil-html.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: civil-single-html
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.21.1'
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Type-check
+        run: npm run lint
+
+      - name: Build one-file HTML
+        run: |
+          npm run build:single
+          test -s dist-single/index.html
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          html = Path("dist-single/index.html").read_text()
+          if re.search(r'<script[^>]+src=', html, re.I):
+              raise SystemExit("HTML masih memuat JavaScript eksternal.")
+          if re.search(r'<link[^>]+href="[^"]+\.css"', html, re.I):
+              raise SystemExit("HTML masih memuat CSS eksternal.")
+          print("Validasi awal: JavaScript dan CSS sudah tertanam di HTML.")
+          PY
+          cp dist-single/index.html civil.html
+
+      - name: Commit generated civil.html
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add civil.html
+          if git diff --cached --quiet; then
+            echo "civil.html tidak berubah."
+          else
+            git commit -m "Build standalone Civil HTML"
+            git push
+          fi
+
+      - name: Upload standalone HTML
+        uses: actions/upload-artifact@v4
+        with:
+          name: Civil-Standalone-HTML
+          path: civil.html
+          if-no-files-found: error
+          retention-days: 30
