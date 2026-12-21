@@ -173,3 +173,4 @@ jobs:
           path: output/*
           if-no-files-found: error
           retention-days: 30
+# Build trigger: create a fresh APK artifact on main updates.
