@@ -64,7 +64,7 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Lock game orientation to landscape
+      - name: Lock game orientation to portrait
         run: |
           python3 - <<'PY'
           import xml.etree.ElementTree as ET
@@ -85,7 +85,7 @@ jobs:
                   actions = [node.get(f"{{{android_ns}}}name") for node in intent_filter.findall("action")]
                   categories = [node.get(f"{{{android_ns}}}name") for node in intent_filter.findall("category")]
                   if "android.intent.action.MAIN" in actions and "android.intent.category.LAUNCHER" in categories:
-                      activity.set(f"{{{android_ns}}}screenOrientation", "landscape")
+                      activity.set(f"{{{android_ns}}}screenOrientation", "portrait")
                       launcher_found = True
                       break
 
@@ -93,7 +93,7 @@ jobs:
               raise SystemExit("Activity launcher tidak ditemukan; orientasi tidak diubah.")
 
           tree.write(manifest, encoding="utf-8", xml_declaration=True)
-          print("Orientasi aplikasi dikunci ke landscape.")
+          print("Orientasi aplikasi dikunci ke portrait.")
           PY
 
       - name: Configure Android version
